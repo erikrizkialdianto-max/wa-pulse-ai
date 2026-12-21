@@ -45,3 +45,7 @@ next-env.d.ts
 storage/logs/
 data/media/
 
+
+# sesi Baileys internal (QR pairing, berisi kredensial)
+storage/baileys-auth/
+

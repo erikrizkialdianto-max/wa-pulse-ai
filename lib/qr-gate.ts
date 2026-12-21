@@ -24,10 +24,22 @@ export async function getQrGateState(): Promise<QrGateState> {
       // Siapa pun yang scan QR dan terhubung: nomornya otomatis tercatat
       // sebagai phoneNumber sesi di database (dan statusnya WORKING).
       if (phoneNumber) {
-        await db.session.updateMany({
-          where: { bridgeSessionId: working.id },
+        const updated = await db.session.updateMany({
+          where: { bridgeSessionId: { in: [working.id, "default"] } },
           data: { phoneNumber, status: "WORKING" },
-        }).catch(() => null);
+        }).catch(() => ({ count: 0 }));
+        if (!updated.count) {
+          const first = await db.session.findFirst({
+            where: { engine: "BAILEYS" },
+            orderBy: { createdAt: "asc" },
+          }).catch(() => null);
+          if (first) {
+            await db.session.update({
+              where: { id: first.id },
+              data: { bridgeSessionId: working.id, phoneNumber, status: "WORKING" },
+            }).catch(() => null);
+          }
+        }
       }
       return { state: "connected", qrDataUrl: null, sessionName: working.name, phoneNumber };
     }

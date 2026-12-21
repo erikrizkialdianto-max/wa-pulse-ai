@@ -2,13 +2,14 @@ import type { Session } from "@prisma/client";
 import { decryptSecret } from "@/lib/crypto";
 import { getSettings } from "@/lib/settings";
 import { normalizePhoneTarget, sendFonnteText } from "@/lib/whatsapp/fonnte";
+import { sendInternalText } from "@/lib/whatsapp/baileys-service";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Kirim pesan WhatsApp lewat engine sesi:
  * - FONNTE: langsung ke api.fonnte.com/send dengan device token sesi/env.
- * - BAILEYS: diteruskan ke bridge lokal WA_BRIDGE_URL (/send) bila diatur.
+ * - BAILEYS: lewat layanan Baileys internal WA-Pulse (gerbang QR yang sama).
  * Jeda antar-pengiriman mengikuti rate limit di Settings (anti-ban).
  */
 export async function sendViaSession(session: Session, target: string, message: string): Promise<void> {
@@ -27,19 +28,6 @@ export async function sendViaSession(session: Session, target: string, message: 
     return;
   }
 
-  const bridgeUrl = process.env.WA_BRIDGE_URL;
-  if (bridgeUrl) {
-    const res = await fetch(`${bridgeUrl.replace(/\/$/, "")}/send`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(process.env.WA_BRIDGE_TOKEN ? { "X-Bridge-Token": process.env.WA_BRIDGE_TOKEN } : {}),
-      },
-      body: JSON.stringify({ chatId: target, message, session: session.bridgeSessionId || "default" }),
-    });
-    if (!res.ok) throw new Error(`Bridge menolak pengiriman (HTTP ${res.status})`);
-    return;
-  }
-
-  throw new Error("Engine Baileys belum terhubung: atur WA_BRIDGE_URL ke bridge lokal, atau gunakan engine FONNTE.");
+  // Baileys internal WA-Pulse (koneksi yang sama dengan gerbang QR).
+  await sendInternalText(target, message);
 }

@@ -54,7 +54,7 @@ export function Sidebar({
         )}
       >
         <div className="flex h-16 items-center gap-3 border-b border-border px-4">
-          <span className="flex size-9 shrink-0 -skew-x-6 items-center justify-center rounded-lg bg-primary font-mono text-sm font-black text-primary-foreground shadow-[4px_4px_0_rgba(37,211,102,0.25)]">
+          <span className="flex size-9 shrink-0 -skew-x-6 items-center justify-center rounded-lg bg-emerald-500 font-mono text-sm font-black text-emerald-950">
             <span className="skew-x-6">WA</span>
           </span>
           {!collapsed && (
@@ -81,7 +81,7 @@ export function Sidebar({
                 className={cn(
                   "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
                   active
-                    ? "bg-primary text-primary-foreground shadow-sm"
+                    ? "bg-emerald-500 text-emerald-950 shadow-sm"
                     : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                   collapsed && "justify-center px-0",
                 )}
@@ -96,8 +96,8 @@ export function Sidebar({
         <div className="border-t border-border p-4">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="relative flex size-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60" />
-              <span className="relative inline-flex size-2 rounded-full bg-primary" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
             </span>
             {!collapsed && (
               <span className="font-mono tabular-nums">

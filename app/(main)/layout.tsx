@@ -16,10 +16,9 @@ async function GuardedShell({ children }: { children: React.ReactNode }) {
     if (gate.state === "connected") {
       return <DashboardShell>{children}</DashboardShell>;
     }
-    if (gate.state === "scanning") {
-      return <QrGate />;
-    }
-    redirect("/login");
+    // Login utama = QR (menunggu scan maupun belum terhubung sama-sama
+    // menampilkan gerbang QR; password hanya alternatif dari dalam gerbang).
+    return <QrGate />;
   }
 
   return <DashboardShell>{children}</DashboardShell>;

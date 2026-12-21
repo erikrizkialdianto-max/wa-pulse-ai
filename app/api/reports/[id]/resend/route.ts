@@ -14,7 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   });
   if (!report) return NextResponse.json({ ok: false, error: "Laporan tidak ditemukan" }, { status: 404 });
 
-  const destination = report.group.targetRecipient || report.group.groupJid;
+  const destination = report.group.targetRecipient || report.group.session.phoneNumber || report.group.groupJid;
   try {
     await sendViaSession(report.group.session, destination, report.markdownSummary);
   } catch (e) {

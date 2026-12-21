@@ -56,7 +56,9 @@ export async function summarizeGroup(groupConfigId: string) {
   });
   await db.groupConfig.update({ where: { id: group.id }, data: { lastSummarizedAt: new Date() } });
 
-  const destination = group.targetRecipient || group.groupJid;
+  // Tujuan utama: nomor yang login via QR (phoneNumber sesi, tercatat
+  // otomatis saat QR tertaut); targetRecipient grup menimpanya bila diisi.
+  const destination = group.targetRecipient || group.session.phoneNumber || group.groupJid;
   if (destination) {
     try {
       await sendViaSession(group.session, destination, markdown);
