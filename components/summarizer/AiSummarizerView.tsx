@@ -167,7 +167,7 @@ export function AiSummarizerView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ groupConfigId: group.id }),
       });
-      toast.success(data.sentToWa ? `Rangkuman ${group.groupName} terkirim ke WA` : "Rangkuman tersimpan (belum terkirim ke WA)");
+      toast.success(data.sentToWa ? `Rangkuman ${group.groupName} terkirim ke WA` : "Rangkuman tersimpan sebagai analisa — periksa dulu, lalu klik Kirim ke WA");
       setSelectedReportId(data.report.id);
       await load();
     } catch (e) {
@@ -182,7 +182,7 @@ export function AiSummarizerView() {
     setResending(true);
     try {
       const data = await apiFetch<{ destination?: string }>(`/api/reports/${selectedReport.id}/resend`, { method: "POST" });
-      toast.success(`Rangkuman dikirim ulang ke ${data.destination || "WA"}`);
+      toast.success(`Rangkuman dikirim ke ${data.destination || "WA"}`);
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal mengirim ulang");
@@ -372,7 +372,7 @@ export function AiSummarizerView() {
                 <Button size="sm" variant="outline" onClick={copyMarkdown} disabled={!selectedReport}><Copy /> Copy Markdown</Button>
                 {selectedReport && !selectedReport.sentToWa && (
                   <Button size="sm" onClick={resendReport} disabled={resending}>
-                    {resending ? <Loader2 className="animate-spin" /> : <Send />} Kirim ulang ke WA
+                    {resending ? <Loader2 className="animate-spin" /> : <Send />} Kirim ke WA
                   </Button>
                 )}
               </div>

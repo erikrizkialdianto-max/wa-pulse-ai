@@ -17,8 +17,14 @@ export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMe
   return `🛵 *Ringkasan ${groupName}*\n\n| Waktu | Penjual | Unit & Spesifikasi | Harga | Media |\n|---|---|---|---|---|\n${body}`;
 }
 
-/** Rangkum pesan yang belum dirangkum pada satu grup, simpan laporan, tandai pesan, lalu kirim ke WA bila ada tujuan. */
-export async function summarizeGroup(groupConfigId: string) {
+/**
+ * Rangkum pesan yang belum dirangkum pada satu grup dan simpan laporan.
+ * Default: langsung kirim ke WA (dipakai scheduler otomatis). Panggilan
+ * manual dari dashboard mengirim { send: false } sehingga hasilnya
+ * tersimpan sebagai analisa/pratinjau dulu — pengiriman terjadi lewat
+ * tombol "Kirim ke WA" (POST /api/reports/:id/resend) setelah diperiksa.
+ */
+export async function summarizeGroup(groupConfigId: string, opts?: { send?: boolean }) {
   const group = await db.groupConfig.findUnique({
     where: { id: groupConfigId },
     include: { session: true },
@@ -65,6 +71,9 @@ export async function summarizeGroup(groupConfigId: string) {
   // Tujuan utama: nomor yang login via QR (phoneNumber sesi, tercatat
   // otomatis saat QR tertaut); targetRecipient grup menimpanya bila diisi.
   const destination = group.targetRecipient || group.session.phoneNumber || group.groupJid;
+  if (opts?.send === false) {
+    return { report, rows, sentToWa: false, destination };
+  }
   if (destination) {
     try {
       await sendViaSession(group.session, destination, markdown);
