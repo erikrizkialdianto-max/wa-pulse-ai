@@ -5,6 +5,9 @@ import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
 
 export function rowsToMarkdown(rows: SummaryRow[], groupName: string): string {
+  if (!rows.length) {
+    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada data jual-beli (unit/harga) yang ditemukan pada pesan dalam periode ini.`;
+  }
   const body = rows
     .map((r) => `| ${r.waktu} | ${r.penjual} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media} |`)
     .join("\n");
