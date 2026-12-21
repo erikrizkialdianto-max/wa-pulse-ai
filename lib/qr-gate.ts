@@ -1,0 +1,46 @@
+import { bridgeRequest } from "@/lib/bridge";
+import { db } from "@/lib/db";
+
+export interface QrGateState {
+  state: "connected" | "scanning" | "offline";
+  qrDataUrl: string | null;
+  sessionName: string | null;
+  phoneNumber: string | null;
+}
+
+/**
+ * Status gerbang QR dari bridge Baileys: terhubung (WORKING) dipakai
+ * sebagai bukti login dashboard WA-Pulse — tanpa kata sandi.
+ */
+export async function getQrGateState(): Promise<QrGateState> {
+  try {
+    const { json } = await bridgeRequest("GET", "/api/status");
+    const sessions = (json?.sessions ?? []) as Array<{
+      id: string; name: string; status: string; me?: { id: string } | null; qrDataUrl?: string | null;
+    }>;
+    const working = sessions.find((s) => s.status === "WORKING");
+    if (working) {
+      const phoneNumber = working.me?.id?.split(":")[0].split("@")[0] ?? null;
+      // Siapa pun yang scan QR dan terhubung: nomornya otomatis tercatat
+      // sebagai phoneNumber sesi di database (dan statusnya WORKING).
+      if (phoneNumber) {
+        await db.session.updateMany({
+          where: { bridgeSessionId: working.id },
+          data: { phoneNumber, status: "WORKING" },
+        }).catch(() => null);
+      }
+      return { state: "connected", qrDataUrl: null, sessionName: working.name, phoneNumber };
+    }
+    const scanning = sessions.find((s) => s.status === "SCAN_QR_CODE" || s.status === "STARTING");
+    if (scanning) {
+      await db.session.updateMany({
+        where: { bridgeSessionId: scanning.id },
+        data: { status: "SCAN_QR_CODE" },
+      }).catch(() => null);
+      return { state: "scanning", qrDataUrl: scanning.qrDataUrl ?? null, sessionName: scanning.name, phoneNumber: null };
+    }
+    return { state: "offline", qrDataUrl: null, sessionName: sessions[0]?.name ?? null, phoneNumber: null };
+  } catch {
+    return { state: "offline", qrDataUrl: null, sessionName: null, phoneNumber: null };
+  }
+}

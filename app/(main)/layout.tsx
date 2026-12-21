@@ -2,13 +2,26 @@ import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { dashboardToken } from "@/lib/auth";
+import { getQrGateState } from "@/lib/qr-gate";
 import { DashboardShell } from "@/components/layout/DashboardShell";
+import { QrGate } from "@/components/auth/QrGate";
 
 async function GuardedShell({ children }: { children: React.ReactNode }) {
   const token = (await cookies()).get("wa_token")?.value;
-  if (!token || token !== dashboardToken()) {
+  const passwordAuthed = token && token === dashboardToken();
+
+  if (!passwordAuthed) {
+    // Gerbang utama: QR WhatsApp tertaut = otomatis masuk dashboard.
+    const gate = await getQrGateState();
+    if (gate.state === "connected") {
+      return <DashboardShell>{children}</DashboardShell>;
+    }
+    if (gate.state === "scanning") {
+      return <QrGate />;
+    }
     redirect("/login");
   }
+
   return <DashboardShell>{children}</DashboardShell>;
 }
 
