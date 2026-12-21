@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { apiFetch, type GroupConfig, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
+import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,27 @@ const SCHEDULES = [
   { label: "Tiap 6 jam", value: "0 */6 * * *" },
   { label: "Manual saja", value: "manual" },
 ];
+
+function cronToTime(cron: string): string {
+  const f = cron.trim().split(/\s+/);
+  if (f.length !== 5) return "17:00";
+  const hh = /^\d+$/.test(f[1]) ? f[1].padStart(2, "0") : "17";
+  const mm = /^\d+$/.test(f[0]) ? f[0].padStart(2, "0") : "00";
+  return `${hh}:${mm}`;
+}
+
+function cronFromTime(time: string): string {
+  const [h, m] = time.split(":").map((v) => parseInt(v, 10) || 0);
+  return `${m} ${h} * * *`;
+}
+
+interface RemoteGroup {
+  id: string;
+  name: string;
+  participants: number;
+  configured?: boolean;
+  config?: GroupConfig | null;
+}
 
 function rowsToCsv(rows: SummaryRow[]): string {
   const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
@@ -33,14 +54,25 @@ export function AiSummarizerView() {
   const [resending, setResending] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [loading, setLoading] = useState(true);
+  const [sessions, setSessions] = useState<SessionPublic[]>([]);
+  const [pickerSessionId, setPickerSessionId] = useState("");
+  const [remoteGroups, setRemoteGroups] = useState<RemoteGroup[]>([]);
+  const [groupsMsg, setGroupsMsg] = useState("");
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [manualTime, setManualTime] = useState("17:00");
+  const [scheduleTimes, setScheduleTimes] = useState<Record<string, string>>({});
 
   const load = async () => {
     try {
-      const [g, r] = await Promise.all([
+      const [g, r, s] = await Promise.all([
         apiFetch<{ groups: GroupConfig[] }>("/api/groups"),
         apiFetch<{ reports: SummaryReport[] }>("/api/reports"),
+        apiFetch<{ sessions: SessionPublic[] }>("/api/sessions").catch(() => ({ sessions: [] as SessionPublic[] })),
       ]);
       setGroups(g.groups);
+      setSessions(s.sessions);
+      setPickerSessionId((cur) => cur || s.sessions[0]?.id || "");
+      setScheduleTimes(Object.fromEntries(g.groups.map((gr) => [gr.id, cronToTime(gr.scheduleCron)])));
       setReports(r.reports);
       setSelectedReportId((cur) => cur ?? r.reports[0]?.id ?? null);
     } catch (e) {
@@ -71,6 +103,59 @@ export function AiSummarizerView() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal menyimpan grup");
       load();
+    }
+  };
+
+  const loadRemoteGroups = async (sessionId = pickerSessionId) => {
+    if (!sessionId) return;
+    setLoadingGroups(true);
+    try {
+      const data = await apiFetch<{ groups: RemoteGroup[]; error?: string }>(`/api/sessions/${sessionId}/groups`);
+      setRemoteGroups(data.groups);
+      setGroupsMsg(
+        data.groups.length
+          ? `${data.groups.length} grup ditemukan dari sesi terpilih.`
+          : "Tidak ada grup. Pastikan sesi terhubung (scan QR di halaman Sessions) lalu muat ulang.",
+      );
+    } catch (e) {
+      setRemoteGroups([]);
+      setGroupsMsg(e instanceof Error ? e.message : "Gagal memuat grup sesi.");
+    } finally {
+      setLoadingGroups(false);
+    }
+  };
+
+  const activateGroup = async (rg: RemoteGroup) => {
+    if (!pickerSessionId) return;
+    try {
+      await apiFetch("/api/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: pickerSessionId,
+          groupJid: rg.id,
+          groupName: rg.name,
+          isAutoSummarize: false,
+          scheduleCron: cronFromTime(manualTime),
+        }),
+      });
+      toast.success(`Grup ${rg.name} kini dipantau — atur jadwalnya di tabel bawah`);
+      await load();
+      await loadRemoteGroups(pickerSessionId);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengaktifkan grup");
+    }
+  };
+
+  const deactivateGroup = async (rg: RemoteGroup) => {
+    if (!rg.config) return;
+    try {
+      await apiFetch(`/api/groups/${rg.config.id}`, { method: "DELETE" });
+      toast.success(`Grup ${rg.name} berhenti dipantau`);
+      await load();
+      await loadRemoteGroups(pickerSessionId);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menonaktifkan grup");
     }
   };
 
@@ -146,6 +231,59 @@ export function AiSummarizerView() {
       </div>
 
       <Card>
+        <CardHeader><CardTitle>Pilih Grup yang Akan Dirangkum</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[220px] flex-1 space-y-1.5">
+              <Label htmlFor="picker-session">Sesi</Label>
+              <select
+                id="picker-session"
+                value={pickerSessionId}
+                onChange={(e) => { setPickerSessionId(e.target.value); setRemoteGroups([]); setGroupsMsg(""); }}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="">— pilih sesi —</option>
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.engine})</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="manual-time">Jam rangkum manual</Label>
+              <Input id="manual-time" type="time" value={manualTime} onChange={(e) => setManualTime(e.target.value)} className="w-36 font-mono tabular-nums" />
+            </div>
+            <Button variant="outline" onClick={() => loadRemoteGroups()} disabled={!pickerSessionId || loadingGroups}>
+              {loadingGroups ? <Loader2 className="animate-spin" /> : null} Muat Grup
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Hanya grup yang diaktifkan di sini yang disimpan pesannya dan dirangkum. Jam manual dipakai sebagai jadwal awal grup baru (bisa diubah per grup di tabel bawah).
+          </p>
+          {groupsMsg && <p className="text-xs text-muted-foreground">{groupsMsg}</p>}
+          {remoteGroups.length > 0 && (
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {remoteGroups.map((rg) => (
+                <div key={rg.id} className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{rg.name}</p>
+                    <p className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">{rg.id} · {rg.participants} anggota</p>
+                  </div>
+                  {rg.configured ? (
+                    <>
+                      <Badge variant="working">Terpantau</Badge>
+                      <Button size="sm" variant="outline" onClick={() => deactivateGroup(rg)}>Nonaktifkan</Button>
+                    </>
+                  ) : (
+                    <Button size="sm" onClick={() => activateGroup(rg)}>Aktifkan &amp; Pantau</Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader><CardTitle>Monitoring Grup</CardTitle></CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -178,16 +316,34 @@ export function AiSummarizerView() {
                       />
                     </td>
                     <td className="px-4 py-3">
-                      <select
-                        value={SCHEDULES.some((s) => s.value === g.scheduleCron) ? g.scheduleCron : "manual"}
-                        onChange={(e) => patchGroup(g.id, { scheduleCron: e.target.value }, { ...g, scheduleCron: e.target.value })}
-                        className="h-8 rounded-md border border-input bg-background px-2 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        aria-label="Jadwal rangkuman"
-                      >
-                        {SCHEDULES.map((s) => (
-                          <option key={s.value} value={s.value}>{s.label}</option>
-                        ))}
-                      </select>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={SCHEDULES.some((s) => s.value === g.scheduleCron) ? g.scheduleCron : "manual"}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v !== "manual") setScheduleTimes((prev) => ({ ...prev, [g.id]: cronToTime(v) }));
+                            patchGroup(g.id, { scheduleCron: v }, { ...g, scheduleCron: v });
+                          }}
+                          className="h-8 rounded-md border border-input bg-background px-2 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label="Jadwal rangkuman"
+                        >
+                          {SCHEDULES.map((s) => (
+                            <option key={s.value} value={s.value}>{s.label}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="time"
+                          value={scheduleTimes[g.id] ?? cronToTime(g.scheduleCron)}
+                          onChange={(e) => {
+                            const t = e.target.value;
+                            setScheduleTimes((prev) => ({ ...prev, [g.id]: t }));
+                            if (t) patchGroup(g.id, { scheduleCron: cronFromTime(t) }, { ...g, scheduleCron: cronFromTime(t) });
+                          }}
+                          className="h-8 w-[118px] rounded-md border border-input bg-background px-2 font-mono text-xs tabular-nums shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label={`Jam rangkum manual ${g.groupName}`}
+                          title="Set manual: jam rangkum harian grup ini"
+                        />
+                      </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs tabular-nums text-muted-foreground">
                       {g.lastSummarizedAt ? new Date(g.lastSummarizedAt).toLocaleString("id-ID") : "belum pernah"}
