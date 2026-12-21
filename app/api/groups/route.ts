@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { syncGroupHistory } from "@/lib/whatsapp/baileys-service";
 
 export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
@@ -43,5 +44,17 @@ export async function POST(req: Request) {
     },
     create: parsed.data,
   });
+
+  // Grup baru diaktifkan: langsung sync riwayat pesan terbaru dari WhatsApp
+  // (best-effort, di latar belakang agar tombol terasa instan).
+  const sessionEngine = parsed.data.sessionId
+    ? (await db.session.findUnique({ where: { id: parsed.data.sessionId }, select: { engine: true } }))?.engine
+    : null;
+  if (sessionEngine === "BAILEYS") {
+    void syncGroupHistory(parsed.data.groupJid).then((n) => {
+      if (n > 0) console.log(`[groups] sync riwayat ${parsed.data.groupName}: ${n} pesan tersimpan`);
+    });
+  }
+
   return NextResponse.json({ ok: true, group }, { status: 201 });
 }

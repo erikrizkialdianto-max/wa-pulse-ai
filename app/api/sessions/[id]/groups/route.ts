@@ -23,8 +23,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   }
 
   const merged = remoteGroups.map((g) => ({
+    id: g.id,
+    name: g.name || "Tanpa nama",
     groupJid: g.id,
-    groupName: g.name,
+    groupName: g.name || "Tanpa nama",
     participants: g.participants,
     configured: configs.some((c) => c.groupJid === g.id),
     config: configs.find((c) => c.groupJid === g.id) ?? null,

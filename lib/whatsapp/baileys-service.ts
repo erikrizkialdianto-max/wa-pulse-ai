@@ -70,7 +70,7 @@ async function refreshGroups(sock: any) {
     const all = await sock.groupFetchAllParticipating();
     state().groups = Object.values(all).map((g: any) => ({
       id: g.id as string,
-      name: g.subject as string,
+      name: (g.subject || g.name || "") as string,
       participants: Object.keys(g.participants ?? {}).length,
     }));
   } catch {
@@ -78,48 +78,70 @@ async function refreshGroups(sock: any) {
   }
 }
 
+async function storeMessage(msg: any): Promise<boolean> {
+  const jid: string | undefined = msg.key?.remoteJid;
+  if (!jid || !jid.endsWith("@g.us") || msg.key?.fromMe) return false;
+  const session = await db.session.findFirst({
+    where: { engine: "BAILEYS" },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!session) return false;
+  const group = await db.groupConfig.findUnique({
+    where: { sessionId_groupJid: { sessionId: session.id, groupJid: jid } },
+  });
+  if (!group) return false; // hanya grup terpilih yang disimpan
+  const content: string =
+    msg.message?.conversation ||
+    msg.message?.extendedTextMessage?.text ||
+    msg.message?.imageMessage?.caption ||
+    msg.message?.videoMessage?.caption ||
+    "";
+  if (!content.trim()) return false;
+  const senderNumber = (msg.key.participant || msg.key.remoteJid || "").split("@")[0].split(":")[0];
+  await db.messageLog.upsert({
+    where: { sessionId_externalId: { sessionId: session.id, externalId: msg.key.id } },
+    create: {
+      sessionId: session.id,
+      groupConfigId: group.id,
+      groupJid: jid,
+      externalId: msg.key.id,
+      senderNumber,
+      senderName: msg.pushName || senderNumber,
+      messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
+      content,
+      timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
+    },
+    update: {},
+  }).catch(() => null);
+  return true;
+}
+
 async function handleIncoming(sock: any) {
   sock.ev.on("messages.upsert", async ({ messages }: { messages: any[] }) => {
-    try {
-      const session = await db.session.findFirst({
-        where: { engine: "BAILEYS" },
-        orderBy: { createdAt: "asc" },
-      });
-      if (!session) return;
-      for (const msg of messages) {
-        const jid: string | undefined = msg.key?.remoteJid;
-        if (!jid || !jid.endsWith("@g.us") || msg.key?.fromMe) continue;
-        const group = await db.groupConfig.findUnique({
-          where: { sessionId_groupJid: { sessionId: session.id, groupJid: jid } },
-        });
-        if (!group) continue; // hanya grup terpilih yang disimpan
-        const content: string =
-          msg.message?.conversation ||
-          msg.message?.extendedTextMessage?.text ||
-          msg.message?.imageMessage?.caption ||
-          msg.message?.videoMessage?.caption ||
-          "";
-        const senderNumber = (msg.key.participant || msg.key.remoteJid || "").split("@")[0].split(":")[0];
-        await db.messageLog.upsert({
-          where: { sessionId_externalId: { sessionId: session.id, externalId: msg.key.id } },
-          create: {
-            sessionId: session.id,
-            groupConfigId: group.id,
-            groupJid: jid,
-            externalId: msg.key.id,
-            senderNumber,
-            senderName: msg.pushName || senderNumber,
-            messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
-            content,
-            timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
-          },
-          update: {},
-        }).catch(() => null);
-      }
-    } catch {
-      /* pesan berikutnya akan dicoba lagi */
+    for (const msg of messages) {
+      await storeMessage(msg).catch(() => null);
     }
   });
+}
+
+/**
+ * Tarik riwayat pesan terbaru satu grup (dipanggil saat grup diaktifkan
+ * lewat tombol Pantau) lalu simpan yang belum ada. Best-effort: bila
+ * server WhatsApp menolak, pesan live tetap tersimpan seperti biasa.
+ */
+export async function syncGroupHistory(jid: string, count = 100): Promise<number> {
+  const s = state();
+  if (!s.sock || s.status !== "WORKING") return 0;
+  let saved = 0;
+  try {
+    const history: any[] = await s.sock.fetchMessageHistory(jid, undefined, count);
+    for (const msg of history ?? []) {
+      if (await storeMessage(msg).catch(() => false)) saved++;
+    }
+  } catch (e) {
+    console.warn(`[baileys-internal] sync riwayat ${jid} gagal:`, e instanceof Error ? e.message : e);
+  }
+  return saved;
 }
 
 /** Mulai koneksi Baileys internal bila belum berjalan. Aman dipanggil berulang. */
