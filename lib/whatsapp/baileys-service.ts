@@ -81,7 +81,7 @@ async function refreshGroups(sock: any) {
 async function storeMessage(msg: any): Promise<boolean> {
   const key = msg?.key;
   const jid: string | undefined = key?.remoteJid;
-  if (!jid || !key?.id || !jid.endsWith("@g.us") || key.fromMe) return false;
+  if (!jid || !key?.id || !jid.endsWith("@g.us")) return false;
   const session = await db.session.findFirst({
     where: { engine: "BAILEYS" },
     orderBy: { createdAt: "asc" },
