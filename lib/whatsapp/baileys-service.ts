@@ -32,6 +32,7 @@ interface ServiceState {
   status: string;
   qrDataUrl: string | null;
   meId: string | null;
+  meLid: string | null;
   groups: InternalGroup[];
   intentionalStop: boolean;
   starting: boolean;
@@ -46,6 +47,7 @@ function state(): ServiceState {
       status: "STOPPED",
       qrDataUrl: null,
       meId: null,
+      meLid: null,
       groups: [],
       intentionalStop: true,
       starting: false,
@@ -119,6 +121,13 @@ async function storeMessage(msg: any): Promise<boolean> {
 }
 
 async function handleIncoming(sock: any) {
+  // Paket history-sync dari WhatsApp (datang saat perangkat pertama tertaut
+  // atau tersambung ulang): simpan pesan grup terpantau yang ikut di dalamnya.
+  sock.ev.on("history.set", async ({ messages }: { messages: any[] }) => {
+    for (const msg of messages ?? []) {
+      await storeMessage(msg).catch(() => null);
+    }
+  });
   sock.ev.on("messages.upsert", async ({ messages, type }: { messages: any[]; type?: string }) => {
     for (const msg of messages) {
       const jid: string | undefined = msg?.key?.remoteJid;
@@ -138,24 +147,41 @@ async function handleIncoming(sock: any) {
 export async function syncGroupHistory(jid: string, count = 100): Promise<number> {
   const s = state();
   if (!s.sock || s.status !== "WORKING") return 0;
+  const session = await db.session.findFirst({ where: { engine: "BAILEYS" }, orderBy: { createdAt: "asc" } }).catch(() => null);
+  if (!session) return 0;
+
+  // Baileys v7: fetchMessageHistory(count, oldestMsgKey, oldestMsgTimestamp)
+  // meminta history-sync on-demand; hasilnya masuk lewat messages.upsert /
+  // history.set. Jangkar harus key pesan ASLI — server WA menolak key kosong.
+  // Strategi: mundur berurutan dari pesan tersimpan paling lama; berhenti
+  // bila satu putaran tidak menambah pesan baru. Tanpa pesan tersimpan sama
+  // sekali, tidak ada jangkar valid sehingga tidak bisa ditarik ke belakang
+  // (pesan live pertama yang masuk menjadi jangkar berikutnya).
+  let requested = 0;
   try {
-    // Baileys v7: fetchMessageHistory(count, oldestMsgKey, oldestMsgTimestamp)
-    // meminta history-sync on-demand ke server WA; pesan hasil sync masuk
-    // lewat messages.upsert (type "append") dan disimpan handleIncoming.
-    const session = await db.session.findFirst({ where: { engine: "BAILEYS" }, orderBy: { createdAt: "asc" } });
-    const latest = session
-      ? await db.messageLog.findFirst({ where: { sessionId: session.id, groupJid: jid }, orderBy: { timestamp: "desc" } })
-      : null;
-    const oldestKey: any = latest?.externalId
-      ? { remoteJid: jid, fromMe: false, id: latest.externalId }
-      : { remoteJid: jid, fromMe: false, id: "" };
-    const oldestTs = latest ? latest.timestamp.getTime() : Date.now();
-    await s.sock.fetchMessageHistory(count, oldestKey, oldestTs);
-    return 1; // permintaan terkirim; penyimpanan terjadi asinkron via events
+    for (let round = 0; round < 5; round++) {
+      const oldest = await db.messageLog.findFirst({
+        where: { sessionId: session.id, groupJid: jid, externalId: { not: null } },
+        orderBy: { timestamp: "asc" },
+      });
+      if (!oldest?.externalId) break;
+      const before = await db.messageLog.count({ where: { sessionId: session.id, groupJid: jid } });
+      const digits = (v: string) => v.replace(/[^0-9]/g, "");
+      const senderDigits = digits(oldest.senderNumber ?? "");
+      const fromMe = Boolean(
+        senderDigits &&
+        [s.meId, s.meLid].some((own) => own && digits(own.split("@")[0].split(":")[0]) === senderDigits),
+      );
+      await s.sock.fetchMessageHistory(count, { remoteJid: jid, fromMe, id: oldest.externalId }, oldest.timestamp.getTime());
+      requested++;
+      await new Promise((r) => setTimeout(r, 4000));
+      const after = await db.messageLog.count({ where: { sessionId: session.id, groupJid: jid } });
+      if (after <= before) break;
+    }
   } catch (e) {
     console.warn(`[baileys-internal] sync riwayat ${jid} gagal:`, e instanceof Error ? e.message : e);
-    return 0;
   }
+  return requested;
 }
 
 /** Mulai koneksi Baileys internal bila belum berjalan. Aman dipanggil berulang. */
@@ -198,6 +224,7 @@ export async function ensureBaileysStarted(): Promise<void> {
         s.status = "WORKING";
         s.qrDataUrl = null;
         s.meId = sock.user?.id ?? null;
+        s.meLid = sock.user?.lid ?? null;
         void refreshGroups(sock);
       }
       if (connection === "close") {

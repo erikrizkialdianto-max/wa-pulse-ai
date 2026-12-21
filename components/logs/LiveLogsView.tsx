@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, FileText, Image as ImageIcon, Pause, Play, Search } from "lucide-react";
 import { toast } from "sonner";
-import { apiFetch, type MessageLogRow, type MessageType } from "@/types/whatsapp";
+import { apiFetch, type GroupConfig, type MessageLogRow, type MessageType } from "@/types/whatsapp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,12 +39,21 @@ export function LiveLogsView() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["value"]>("ALL");
   const [paused, setPaused] = useState(false);
   const [payloadFor, setPayloadFor] = useState<MessageLogRow | null>(null);
+  const [groupFilter, setGroupFilter] = useState<string>("ALL");
+  const [groupOptions, setGroupOptions] = useState<Array<{ jid: string; name: string }>>([]);
+
+  useEffect(() => {
+    apiFetch<{ groups: GroupConfig[] }>("/api/groups")
+      .then((d) => setGroupOptions(d.groups.map((g) => ({ jid: g.groupJid, name: g.groupName }))))
+      .catch(() => null);
+  }, []);
 
   useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const data = await apiFetch<{ messages: MessageLogRow[] }>("/api/messages?limit=120");
+        const qs = groupFilter === "ALL" ? "limit=120" : `limit=120&groupJid=${encodeURIComponent(groupFilter)}`;
+        const data = await apiFetch<{ messages: MessageLogRow[] }>(`/api/messages?${qs}`);
         if (alive) setMessages(data.messages);
       } catch {
         /* polling berikutnya mencoba lagi */
@@ -55,17 +64,18 @@ export function LiveLogsView() {
     load();
     const t = setInterval(() => { if (!paused) load(); }, 5000);
     return () => { alive = false; clearInterval(t); };
-  }, [paused]);
+  }, [paused, groupFilter]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return messages.filter((m) => {
+      if (groupFilter !== "ALL" && m.groupJid !== groupFilter) return false;
       if (filter === "MEDIA" && m.messageType === "TEXT") return false;
       if (filter !== "ALL" && filter !== "MEDIA" && m.messageType !== filter) return false;
       if (!q) return true;
       return `${m.senderName} ${m.senderNumber} ${m.content}`.toLowerCase().includes(q);
     });
-  }, [messages, query, filter]);
+  }, [messages, query, filter, groupFilter]);
 
   const copyPayload = async (m: MessageLogRow) => {
     try {
@@ -95,6 +105,18 @@ export function LiveLogsView() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari pengirim atau isi pesan…" className="pl-9" />
             </div>
+            <select
+              value={groupFilter}
+              onChange={(e) => setGroupFilter(e.target.value)}
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label="Filter grup"
+              title="Tampilkan pesan dari satu grup saja"
+            >
+              <option value="ALL">Semua Grup</option>
+              {groupOptions.map((g) => (
+                <option key={g.jid} value={g.jid}>{g.name}</option>
+              ))}
+            </select>
             <div className="flex flex-wrap gap-1.5">
               {FILTERS.map((f) => (
                 <button
@@ -139,6 +161,7 @@ export function LiveLogsView() {
                     <p className="text-sm font-medium">{m.senderName}</p>
                     <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{m.senderNumber}</span>
                     <TypeBadge type={m.messageType} />
+                    <Badge variant="outline">{groupOptions.find((g) => g.jid === m.groupJid)?.name ?? m.groupJid}</Badge>
                     {!m.isSummarized && <Badge variant="amber">Belum dirangkum</Badge>}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{m.content}</p>
