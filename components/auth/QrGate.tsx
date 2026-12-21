@@ -22,7 +22,7 @@ export function QrGate() {
         if (!alive) return;
         setStatus(data);
         if (data.state === "connected") {
-          window.location.reload();
+          window.location.href = "/overview";
         }
       } catch {
         /* coba lagi pada polling berikutnya */
@@ -77,7 +77,7 @@ export function QrGate() {
 
         <p className="mt-6 text-xs text-muted-foreground">
           Alternatif:{" "}
-          <Link href="/login" className="font-medium text-emerald-500 hover:underline">
+          <Link href="/login?password=1" className="font-medium text-emerald-500 hover:underline">
             masuk dengan kata sandi admin
           </Link>
         </p>
