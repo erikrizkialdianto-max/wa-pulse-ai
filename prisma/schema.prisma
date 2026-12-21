@@ -1,0 +1,132 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SessionStatus {
+  STARTING
+  SCAN_QR_CODE
+  WORKING
+  STOPPED
+  FAILED
+}
+
+enum EngineType {
+  BAILEYS
+  WEBJS
+  FONNTE
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  ALBUM
+  AUDIO
+  DOCUMENT
+}
+
+model Session {
+  id              String        @id @default(cuid())
+  name            String        @unique
+  bridgeSessionId String?
+  phoneNumber     String?
+  status         SessionStatus @default(STOPPED)
+  engine         EngineType    @default(BAILEYS)
+  fonnteToken    String?       @db.Text
+  qrCode         String?       @db.Text
+  webhookUrl     String?
+  webhookEvents  String[]      @default(["message"])
+  apiKey         String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  groupConfigs   GroupConfig[]
+  messages       MessageLog[]
+}
+
+model GroupConfig {
+  id               String        @id @default(cuid())
+  sessionId        String
+  session          Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  groupJid         String
+  groupName        String
+  isAutoSummarize  Boolean       @default(false)
+  scheduleCron     String        @default("0 17 * * *")
+  targetRecipient  String?
+  customPrompt     String?       @db.Text
+  lastSummarizedAt DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  messages         MessageLog[]
+  reports          SummaryReport[]
+
+  @@unique([sessionId, groupJid])
+}
+
+model MessageLog {
+  id             String      @id @default(cuid())
+  externalId     String?
+  sessionId      String
+  session        Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  groupConfigId  String?
+  groupConfig    GroupConfig? @relation(fields: [groupConfigId], references: [id], onDelete: SetNull)
+  groupJid       String
+  senderNumber   String
+  senderName     String
+  messageType    MessageType @default(TEXT)
+  content        String      @db.Text
+  mediaUrl       String?
+  aiVisionNote   String?     @db.Text
+  isSummarized   Boolean     @default(false)
+  timestamp      DateTime
+  createdAt      DateTime    @default(now())
+
+  @@unique([sessionId, externalId])
+  @@index([sessionId, groupJid, timestamp])
+  @@index([isSummarized])
+}
+
+model SummaryReport {
+  id              String      @id @default(cuid())
+  groupId         String
+  group           GroupConfig @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  periodStart     DateTime
+  periodEnd       DateTime
+  structuredData  Json
+  markdownSummary String      @db.Text
+  sentToWa        Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+}
+
+model SystemSetting {
+  id                    Int      @id @default(1)
+  geminiApiKey          String?  @db.Text
+  geminiModel           String   @default("gemini-3.5-flash-lite")
+  enableVision          Boolean  @default(true)
+  r2AccountId           String?
+  r2AccessKey           String?
+  r2SecretKey           String?  @db.Text
+  r2BucketName          String?
+  r2PublicUrl           String?
+  mediaRetentionDays    Int      @default(7)
+  defaultSystemPrompt   String   @db.Text
+  rateLimitDelayMs      Int      @default(2000)
+  delayMinMs            Int      @default(1500)
+  delayMaxMs            Int      @default(3500)
+  maxMessagesPerHour    Int      @default(200)
+  autoReadMessages      Boolean  @default(false)
+  autoRejectCalls       Boolean  @default(true)
+  authStateBackend      String   @default("folder")
+  apiKeyHash            String?
+  globalWebhookUrl      String?
+  webhookSecret         String?  @db.Text
+  webhookEvents         String[] @default(["message"])
+  summaryRecipient      String?
+  summaryFormat         String   @default("text-link")
+  updatedAt             DateTime @updatedAt
+
+  @@map("system_settings")
+}

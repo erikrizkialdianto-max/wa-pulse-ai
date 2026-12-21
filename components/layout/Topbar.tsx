@@ -1,0 +1,159 @@
+"use client";
+
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { Bell, ChevronRight, LogOut, Menu, Moon, PanelLeft, Sun, User } from "lucide-react";
+import { apiFetch, type SessionPublic } from "@/types/whatsapp";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const LABELS: Record<string, string> = {
+  overview: "Overview",
+  sessions: "Sessions",
+  summarizer: "AI Summarizer",
+  logs: "Live Logs",
+  webhooks: "Webhooks & API",
+  settings: "Settings",
+  login: "Login",
+};
+
+interface AlertItem {
+  id: string;
+  title: string;
+  message: string;
+  tone: "amber" | "rose";
+}
+
+export function Topbar({
+  onMenu,
+  onToggleCollapse,
+}: {
+  onMenu: () => void;
+  onToggleCollapse: () => void;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [dark, setDark] = useState(true);
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setDark(document.documentElement.classList.contains("dark"));
+  }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const data = await apiFetch<{ sessions: SessionPublic[] }>("/api/status").catch(() => null);
+        const sessions = (data as { sessions?: SessionPublic[] } | null)?.sessions ?? [];
+        const next: AlertItem[] = [];
+        for (const s of sessions) {
+          if (s.status === "SCAN_QR_CODE") next.push({ id: s.id + "-qr", title: `Sesi ${s.name} menunggu scan QR`, message: "Buka halaman Sessions untuk memindai QR.", tone: "amber" });
+          if (s.status === "FAILED") next.push({ id: s.id + "-failed", title: `Sesi ${s.name} gagal terhubung`, message: "Periksa sesi lalu restart dari halaman Sessions.", tone: "rose" });
+        }
+        setAlerts(next);
+      } catch {
+        /* abaikan */
+      }
+    };
+    load();
+    const t = setInterval(load, 20000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) setBellOpen(false);
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try { localStorage.setItem("wa-theme", next ? "dark" : "light"); } catch { /* abaikan */ }
+  };
+
+  const logout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    router.push("/login");
+    router.refresh();
+  };
+
+  const segments = pathname.split("/").filter(Boolean);
+  const crumb = segments[segments.length - 1] || "overview";
+
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-background/85 px-4 backdrop-blur lg:px-6">
+      <button onClick={onMenu} className="rounded-md p-2 hover:bg-accent lg:hidden" aria-label="Buka menu">
+        <Menu className="size-5" />
+      </button>
+      <button onClick={onToggleCollapse} className="hidden rounded-md p-2 hover:bg-accent lg:block" aria-label="Ciutkan sidebar">
+        <PanelLeft className="size-5" />
+      </button>
+
+      <nav className="flex items-center gap-1.5 text-sm" aria-label="Breadcrumb">
+        <span className="text-muted-foreground">WA-Pulse AI</span>
+        <ChevronRight className="size-3.5 text-muted-foreground" />
+        <span className="font-semibold">{LABELS[crumb] ?? crumb}</span>
+      </nav>
+
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Ganti tema" title={dark ? "Mode terang" : "Mode gelap"}>
+          {dark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+        </Button>
+
+        <div className="relative" ref={bellRef}>
+          <Button variant="ghost" size="icon" onClick={() => setBellOpen((v) => !v)} aria-label="Notifikasi" className="relative">
+            <Bell className="size-[18px]" />
+            {alerts.length > 0 && (
+              <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-rose-500 font-mono text-[9px] font-bold text-white">
+                {alerts.length}
+              </span>
+            )}
+          </Button>
+          {bellOpen && (
+            <div className="absolute right-0 top-11 z-50 w-80 rounded-xl border bg-popover p-2 shadow-lg">
+              <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notifikasi realtime</p>
+              {alerts.length === 0 ? (
+                <p className="px-2 py-3 text-sm text-muted-foreground">Tidak ada peringatan. Semua sesi terpantau normal.</p>
+              ) : (
+                alerts.map((a) => (
+                  <div key={a.id} className="rounded-lg px-2 py-2 hover:bg-accent">
+                    <p className={cn("text-sm font-medium", a.tone === "rose" ? "text-rose-500" : "text-amber-500")}>{a.title}</p>
+                    <p className="text-xs text-muted-foreground">{a.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="relative" ref={profileRef}>
+          <button onClick={() => setProfileOpen((v) => !v)} className="flex items-center gap-2 rounded-full p-1 hover:bg-accent" aria-label="Profil admin">
+            <span className="flex size-8 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <User className="size-4" />
+            </span>
+            <span className="hidden text-left sm:block">
+              <span className="block text-sm font-medium leading-tight">Admin</span>
+              <span className="block text-[11px] leading-tight text-muted-foreground">Administrator</span>
+            </span>
+          </button>
+          {profileOpen && (
+            <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border bg-popover p-2 shadow-lg">
+              <button onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent">
+                <LogOut className="size-4" /> Keluar
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

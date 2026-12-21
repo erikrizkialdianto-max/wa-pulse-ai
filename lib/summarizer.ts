@@ -1,0 +1,70 @@
+import type { SummaryRow } from "@/lib/ai";
+import { summarizeStructured } from "@/lib/ai";
+import { db } from "@/lib/db";
+import { getSettings } from "@/lib/settings";
+import { sendViaSession } from "@/lib/whatsapp/send";
+
+export function rowsToMarkdown(rows: SummaryRow[], groupName: string): string {
+  const body = rows
+    .map((r) => `| ${r.waktu} | ${r.penjual} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media} |`)
+    .join("\n");
+  return `🛵 *Ringkasan ${groupName}*\n\n| Waktu | Penjual | Unit & Spesifikasi | Harga | Media |\n|---|---|---|---|---|\n${body}`;
+}
+
+/** Rangkum pesan yang belum dirangkum pada satu grup, simpan laporan, tandai pesan, lalu kirim ke WA bila ada tujuan. */
+export async function summarizeGroup(groupConfigId: string) {
+  const group = await db.groupConfig.findUnique({
+    where: { id: groupConfigId },
+    include: { session: true },
+  });
+  if (!group) throw new Error("Grup tidak ditemukan.");
+
+  const messages = await db.messageLog.findMany({
+    where: { sessionId: group.sessionId, groupJid: group.groupJid, isSummarized: false },
+    orderBy: { timestamp: "asc" },
+    take: 500,
+  });
+  if (!messages.length) throw new Error("Tidak ada pesan baru yang belum dirangkum pada grup ini.");
+
+  const settings = await getSettings();
+  const systemPrompt =
+    group.customPrompt || settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
+  const rows = await summarizeStructured({
+    messages,
+    systemPrompt,
+    groupName: group.groupName,
+  });
+
+  const periodStart = messages[0].timestamp;
+  const periodEnd = messages[messages.length - 1].timestamp;
+  const markdown = rowsToMarkdown(rows, group.groupName);
+
+  const report = await db.summaryReport.create({
+    data: {
+      groupId: group.id,
+      periodStart,
+      periodEnd,
+      structuredData: rows as never,
+      markdownSummary: markdown,
+      sentToWa: false,
+    },
+  });
+
+  await db.messageLog.updateMany({
+    where: { id: { in: messages.map((m) => m.id) } },
+    data: { isSummarized: true },
+  });
+  await db.groupConfig.update({ where: { id: group.id }, data: { lastSummarizedAt: new Date() } });
+
+  const destination = group.targetRecipient || group.groupJid;
+  if (destination) {
+    try {
+      await sendViaSession(group.session, destination, markdown);
+      await db.summaryReport.update({ where: { id: report.id }, data: { sentToWa: true } });
+      return { report: { ...report, sentToWa: true }, rows, sentToWa: true, destination };
+    } catch (e) {
+      return { report, rows, sentToWa: false, destination, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  return { report, rows, sentToWa: false, destination: null as string | null };
+}

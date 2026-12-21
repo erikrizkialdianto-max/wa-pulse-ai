@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wa-pulse-ai",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-21",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "wa-pulse-media"
+    }
+  ],
+  "vars": {
+    "FONNTE_API_BASE": "https://api.fonnte.com"
+  }
+}

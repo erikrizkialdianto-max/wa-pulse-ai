@@ -1,0 +1,31 @@
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { cronMatches } from "@/lib/cron";
+import { summarizeGroup } from "@/lib/summarizer";
+
+async function authorized(req: Request) {
+  const secret = process.env.CRON_SECRET || "";
+  if (!secret) return false;
+  return req.headers.get("x-cron-secret") === secret;
+}
+
+export async function POST(req: Request) {
+  if (!(await authorized(req))) {
+    return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+  const body = (await req.json().catch(() => ({}))) as { force?: boolean };
+  const groups = await db.groupConfig.findMany({ where: { isAutoSummarize: true }, include: { session: true } });
+  const due = body.force ? groups : groups.filter((g) => cronMatches(g.scheduleCron));
+  const results: Array<{ groupId: string; groupName: string; ok: boolean; message: string }> = [];
+
+  for (const group of due) {
+    try {
+      const result = await summarizeGroup(group.id);
+      results.push({ groupId: group.id, groupName: group.groupName, ok: true, message: result.sentToWa ? "terkirim ke WA" : "tersimpan (tidak terkirim)" });
+    } catch (e) {
+      results.push({ groupId: group.id, groupName: group.groupName, ok: false, message: e instanceof Error ? e.message : "gagal" });
+    }
+  }
+
+  return NextResponse.json({ ok: true, ran: results.length, results });
+}
