@@ -40,3 +40,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# scheduler & runtime logs
+storage/logs/
+data/media/
+
