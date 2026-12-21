@@ -57,7 +57,7 @@ export function OverviewView() {
         { label: "Active Sessions", value: data.kpi.activeSessions, hint: "Sesi WhatsApp terhubung", icon: Radio },
         { label: "Messages Captured Today", value: `${data.kpi.messagesToday.toLocaleString("id-ID")} pesan`, hint: "Dari semua grup terpantau", icon: MessageSquare },
         { label: "AI Summaries Generated", value: data.kpi.summariesGenerated.toLocaleString("id-ID"), hint: "Laporan tersimpan di database", icon: Sparkles },
-        { label: "Webhook Delivery Rate", value: `${data.kpi.webhookDeliveryRate}%`, hint: "Rangkuman berhasil terkirim ke WA", icon: Webhook },
+        { label: "Webhook Delivery Rate", value: `${data.kpi.webhookDeliveryRate}%`, hint: "Hanya laporan sesi aktif (bukan STOPPED)", icon: Webhook },
       ]
     : [];
 

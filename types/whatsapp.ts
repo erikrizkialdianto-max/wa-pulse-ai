@@ -83,6 +83,8 @@ export interface StatusResponse {
     messagesToday: number;
     summariesGenerated: number;
     webhookDeliveryRate: number;
+    webhookExecutedReports?: number;
+    webhookSentReports?: number;
   };
   sessions: SessionPublic[];
   chart: Array<{ date: string; inbound: number; outbound: number }>;

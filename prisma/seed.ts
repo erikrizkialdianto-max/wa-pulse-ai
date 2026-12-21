@@ -50,7 +50,7 @@ async function main() {
       groupName: "Jual Beli Motor Mobil Malang",
       isAutoSummarize: true,
       scheduleCron: "0 12,20 * * *",
-      targetRecipient: "6285175019595@s.whatsapp.net",
+      targetRecipient: "6289530731538@s.whatsapp.net",
       customPrompt: DEFAULT_PROMPT,
     },
   });

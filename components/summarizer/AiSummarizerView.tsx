@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, Download, Loader2, Sparkles } from "lucide-react";
+import { Copy, Download, Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type GroupConfig, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ export function AiSummarizerView() {
   const [reports, setReports] = useState<SummaryReport[]>([]);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -88,6 +89,20 @@ export function AiSummarizerView() {
       toast.error(e instanceof Error ? e.message : "Rangkuman gagal");
     } finally {
       setRunningId(null);
+    }
+  };
+
+  const resendReport = async () => {
+    if (!selectedReport) return;
+    setResending(true);
+    try {
+      const data = await apiFetch<{ destination?: string }>(`/api/reports/${selectedReport.id}/resend`, { method: "POST" });
+      toast.success(`Rangkuman dikirim ulang ke ${data.destination || "WA"}`);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengirim ulang");
+    } finally {
+      setResending(false);
     }
   };
 
@@ -199,6 +214,11 @@ export function AiSummarizerView() {
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={exportCsv} disabled={!selectedReport}><Download /> Export CSV</Button>
                 <Button size="sm" variant="outline" onClick={copyMarkdown} disabled={!selectedReport}><Copy /> Copy Markdown</Button>
+                {selectedReport && !selectedReport.sentToWa && (
+                  <Button size="sm" onClick={resendReport} disabled={resending}>
+                    {resending ? <Loader2 className="animate-spin" /> : <Send />} Kirim ulang ke WA
+                  </Button>
+                )}
               </div>
             </div>
             {reports.length > 0 && (

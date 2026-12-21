@@ -10,11 +10,18 @@ export async function GET(req: Request) {
 
   const sessions = await db.session.findMany({ orderBy: { createdAt: "asc" } });
   const today = await jakartaDayRange(0);
-  const [messagesToday, summariesTotal, reportsSent] = await Promise.all([
+  const [messagesToday, summariesTotal, deliveryReports] = await Promise.all([
     db.messageLog.count({ where: { timestamp: { gte: today.start, lt: today.end } } }),
     db.summaryReport.count(),
-    db.summaryReport.count({ where: { sentToWa: true } }),
+    // Hanya laporan yang benar-benar dieksekusi: sesi pemiliknya tidak STOPPED.
+    db.summaryReport.findMany({
+      select: { sentToWa: true, group: { select: { session: { select: { status: true } } } } },
+    }),
   ]);
+  const executedReports = deliveryReports.filter((r) => r.group.session.status !== "STOPPED");
+  const reportsSent = executedReports.filter((r) => r.sentToWa).length;
+  const webhookDeliveryRate =
+    executedReports.length === 0 ? 100 : Math.round((reportsSent / executedReports.length) * 1000) / 10;
 
   const chart = [];
   for (let offset = -6; offset <= 0; offset++) {
@@ -33,7 +40,9 @@ export async function GET(req: Request) {
       activeSessions: `${working} / ${sessions.length} Connected`,
       messagesToday,
       summariesGenerated: summariesTotal,
-      webhookDeliveryRate: summariesTotal === 0 ? 100 : Math.round((reportsSent / summariesTotal) * 1000) / 10,
+      webhookDeliveryRate,
+      webhookExecutedReports: executedReports.length,
+      webhookSentReports: reportsSent,
     },
     sessions: sessions.map(publicSession),
     chart,
