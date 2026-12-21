@@ -137,7 +137,7 @@ export function Topbar({
 
         <div className="relative" ref={profileRef}>
           <button onClick={() => setProfileOpen((v) => !v)} className="flex items-center gap-2 rounded-full p-1 hover:bg-accent" aria-label="Profil admin">
-            <span className="flex size-8 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+            <span className="flex size-8 items-center justify-center rounded-full bg-primary/15 text-primary">
               <User className="size-4" />
             </span>
             <span className="hidden text-left sm:block">

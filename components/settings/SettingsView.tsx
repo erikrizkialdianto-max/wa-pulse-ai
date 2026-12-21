@@ -198,7 +198,7 @@ export function SettingsView() {
             className={cn(
               "rounded-full border px-4 py-2 text-sm font-medium transition-colors",
               tab === t.id
-                ? "border-emerald-500 bg-emerald-500 text-emerald-950"
+                ? "border-primary bg-primary text-primary-foreground"
                 : "border-border bg-background text-muted-foreground hover:bg-accent",
             )}
           >

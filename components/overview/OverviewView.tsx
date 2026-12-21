@@ -78,7 +78,7 @@ export function OverviewView() {
                   <CardContent className="p-5">
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{kpi.label}</p>
-                      <Icon className="size-4 text-emerald-500" />
+                      <Icon className="size-4 text-primary" />
                     </div>
                     <p className="mt-2 font-mono text-2xl font-bold tabular-nums">{kpi.value}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{kpi.hint}</p>
@@ -93,8 +93,8 @@ export function OverviewView() {
           <CardHeader>
             <CardTitle>Trafik pesan 7 hari terakhir</CardTitle>
             <p className="text-xs text-muted-foreground">
-              <span className="mr-3 inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-sm bg-emerald-500" /> Pesan masuk</span>
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-sm bg-slate-500" /> Rangkuman terkirim</span>
+              <span className="mr-3 inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-sm bg-primary" /> Pesan masuk</span>
+              <span className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-sm bg-muted-foreground/40" /> Rangkuman terkirim</span>
             </p>
           </CardHeader>
           <CardContent>
@@ -105,8 +105,8 @@ export function OverviewView() {
                 {(data?.chart ?? []).map((d) => (
                   <div key={d.date} className="flex flex-1 flex-col items-center justify-end gap-1.5" title={`${d.date}: ${d.inbound} masuk, ${d.outbound} rangkuman`}>
                     <div className="flex w-full items-end justify-center gap-1">
-                      <div className="w-3 rounded-t bg-emerald-500 transition-all" style={{ height: `${Math.max(3, (d.inbound / maxChart) * 150)}px` }} />
-                      <div className="w-3 rounded-t bg-slate-500 transition-all" style={{ height: `${Math.max(3, (d.outbound / maxChart) * 150)}px` }} />
+                      <div className="w-3 rounded-t bg-primary transition-all" style={{ height: `${Math.max(3, (d.inbound / maxChart) * 150)}px` }} />
+                      <div className="w-3 rounded-t bg-muted-foreground/40 transition-all" style={{ height: `${Math.max(3, (d.outbound / maxChart) * 150)}px` }} />
                     </div>
                     <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{d.date.slice(5)}</span>
                   </div>
@@ -125,7 +125,7 @@ export function OverviewView() {
               <div className="h-24 animate-pulse rounded-lg bg-muted" />
             ) : (data?.sessions ?? []).length === 0 ? (
               <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-                Belum ada sesi. <Link href="/sessions" className="font-medium text-emerald-500 hover:underline">Buat sesi pertama</Link>
+                Belum ada sesi. <Link href="/sessions" className="font-medium text-primary hover:underline">Buat sesi pertama</Link>
               </div>
             ) : (
               (data?.sessions ?? []).map((s) => (

@@ -36,7 +36,7 @@ export function QrGate() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-md rounded-2xl border bg-card p-8 text-center shadow-xl">
-        <div className="mx-auto mb-5 flex size-12 -skew-x-6 items-center justify-center rounded-xl bg-emerald-500 font-mono text-base font-black text-emerald-950">
+        <div className="mx-auto mb-5 flex size-12 -skew-x-6 items-center justify-center rounded-xl bg-primary font-mono text-base font-black text-primary-foreground">
           <span className="skew-x-6">WA</span>
         </div>
         <h1 className="font-display text-xl font-extrabold uppercase tracking-wide">Hubungkan WhatsApp</h1>
@@ -78,7 +78,7 @@ export function QrGate() {
 
         <p className="mt-6 text-xs text-muted-foreground">
           Alternatif:{" "}
-          <Link href="/login" className="font-medium text-emerald-500 hover:underline">
+          <Link href="/login" className="font-medium text-primary hover:underline">
             masuk dengan kata sandi admin
           </Link>
         </p>

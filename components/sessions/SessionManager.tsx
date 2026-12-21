@@ -252,7 +252,7 @@ export function SessionManager() {
             )}
             <div className="w-full max-w-[300px]">
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div className="h-full bg-emerald-500 transition-all duration-1000 ease-linear" style={{ width: `${(countdown / 20) * 100}%` }} />
+                <div className="h-full bg-primary transition-all duration-1000 ease-linear" style={{ width: `${(countdown / 20) * 100}%` }} />
               </div>
               <p className="mt-2 font-mono text-xs tabular-nums text-muted-foreground">
                 QR berikutnya diperbarui dalam {countdown} detik
@@ -285,8 +285,8 @@ function SessionCard({
 }) {
   const uptime = useUptime(session.createdAt);
   return (
-    <Card className={cn("relative overflow-hidden", session.status === "WORKING" && "border-emerald-500/40")}>
-      <span className={cn("absolute inset-y-0 left-0 w-1", session.status === "WORKING" ? "bg-emerald-500" : session.status === "SCAN_QR_CODE" ? "bg-amber-500" : session.status === "FAILED" ? "bg-rose-500" : "bg-slate-500")} />
+    <Card className={cn("relative overflow-hidden", session.status === "WORKING" && "border-primary/40")}>
+      <span className={cn("absolute inset-y-0 left-0 w-1", session.status === "WORKING" ? "bg-primary" : session.status === "SCAN_QR_CODE" ? "bg-amber-500" : session.status === "FAILED" ? "bg-rose-500" : "bg-muted-foreground/40")} />
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-2">
           <CardTitle className="truncate">{session.name}</CardTitle>

@@ -145,7 +145,7 @@ export function WebhookSettingsView() {
                     onChange={(e) =>
                       setEvents((prev) => (e.target.checked ? [...prev, opt.value] : prev.filter((v) => v !== opt.value)))
                     }
-                    className="size-4 rounded border-input accent-emerald-500"
+                    className="size-4 rounded border-input accent-primary"
                   />
                   {opt.label}
                 </label>
@@ -190,7 +190,7 @@ export function WebhookSettingsView() {
               </div>
             )}
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <KeyRound className="size-3.5" /> Dokumentasi mesin: <a className="text-emerald-500 hover:underline" href="/api/openapi.json">/api/openapi.json</a>
+              <KeyRound className="size-3.5" /> Dokumentasi mesin: <a className="text-primary hover:underline" href="/api/openapi.json">/api/openapi.json</a>
             </p>
           </CardContent>
         </Card>
@@ -222,7 +222,7 @@ export function WebhookSettingsView() {
                     type="checkbox"
                     checked={sessionDrafts[s.id]?.groupOnly ?? false}
                     onChange={(e) => setSessionDrafts((prev) => ({ ...prev, [s.id]: { url: prev[s.id]?.url ?? "", groupOnly: e.target.checked } }))}
-                    className="size-4 rounded border-input accent-emerald-500"
+                    className="size-4 rounded border-input accent-primary"
                   />
                   Hanya grup (@g.us)
                 </label>

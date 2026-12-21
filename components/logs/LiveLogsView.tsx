@@ -103,7 +103,7 @@ export function LiveLogsView() {
                   className={cn(
                     "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
                     filter === f.value
-                      ? "border-emerald-500 bg-emerald-500 text-emerald-950"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background text-muted-foreground hover:bg-accent",
                   )}
                 >
@@ -130,7 +130,7 @@ export function LiveLogsView() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={m.mediaUrl} alt="" className="size-12 shrink-0 rounded-md object-cover" />
                 ) : m.messageType === "IMAGE" ? (
-                  <span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-500"><ImageIcon className="size-5" /></span>
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><ImageIcon className="size-5" /></span>
                 ) : (
                   <span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><FileText className="size-5" /></span>
                 )}
@@ -143,7 +143,7 @@ export function LiveLogsView() {
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{m.content}</p>
                   {m.aiVisionNote && (
-                    <p className="mt-0.5 line-clamp-1 text-xs italic text-emerald-600 dark:text-emerald-400">AI: {m.aiVisionNote}</p>
+                    <p className="mt-0.5 line-clamp-1 text-xs italic text-primary">AI: {m.aiVisionNote}</p>
                   )}
                   <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {formatDateTime(m.timestamp)} · {m.groupJid}

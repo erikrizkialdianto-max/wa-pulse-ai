@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { db } from "@/lib/db";
 import { sha256Hex } from "@/lib/crypto";
+import { getQrGateState } from "@/lib/qr-gate";
 
 export function dashboardToken(): string {
   const passwordHash = process.env.ADMIN_PASSWORD ? sha256Hex(process.env.ADMIN_PASSWORD) : "";
@@ -18,9 +19,22 @@ function cookieValue(req: Request, name: string): string | null {
   return match ? match[1] : null;
 }
 
+let qrCache: { at: number; connected: boolean } | null = null;
+
 export async function isApiAuthorized(req: Request): Promise<boolean> {
   const cookie = cookieValue(req, "wa_token");
   if (cookie && timingSafe(cookie, dashboardToken())) return true;
+
+  // Login QR: sesi bridge yang terhubung (WORKING) diterima sebagai bukti
+  // login yang sama dengan gerbang di layout — agar dashboard tanpa cookie
+  // password tetap bisa memuat data. Di cloud tanpa bridge, ini selalu
+  // gagal (offline) sehingga tertutup secara default.
+  const now = Date.now();
+  if (!qrCache || now - qrCache.at > 5000) {
+    const connected = (await getQrGateState()).state === "connected";
+    qrCache = { at: now, connected };
+  }
+  if (qrCache.connected) return true;
 
   const apiKey = req.headers.get("x-api-key");
   if (apiKey) {
