@@ -19,6 +19,7 @@ npm install
 npx prisma migrate dev      # buat tabel dari prisma/schema.prisma
 npm run db:seed             # data demo: 2 sesi, 2 grup, pesan, 1 laporan
 npm run dev                 # dashboard di http://localhost:3000
+npm run scheduler           # daemon opsional: sinkron status bridge + rangkuman terjadwal (terminal lain)
 ```
 
 Login dashboard: `admin` / kata sandi dari `ADMIN_PASSWORD` di `.env`.
