@@ -52,7 +52,7 @@ export async function POST(req: Request) {
     : null;
   if (sessionEngine === "BAILEYS") {
     void syncGroupHistory(parsed.data.groupJid).then((n) => {
-      if (n > 0) console.log(`[groups] sync riwayat ${parsed.data.groupName}: ${n} pesan tersimpan`);
+      if (n > 0) console.log(`[groups] permintaan sync riwayat ${parsed.data.groupName} terkirim (pesan hasil sync tersimpan otomatis saat masuk)`);
     });
   }
 

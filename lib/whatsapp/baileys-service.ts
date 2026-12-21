@@ -79,8 +79,9 @@ async function refreshGroups(sock: any) {
 }
 
 async function storeMessage(msg: any): Promise<boolean> {
-  const jid: string | undefined = msg.key?.remoteJid;
-  if (!jid || !jid.endsWith("@g.us") || msg.key?.fromMe) return false;
+  const key = msg?.key;
+  const jid: string | undefined = key?.remoteJid;
+  if (!jid || !key?.id || !jid.endsWith("@g.us") || key.fromMe) return false;
   const session = await db.session.findFirst({
     where: { engine: "BAILEYS" },
     orderBy: { createdAt: "asc" },
@@ -97,7 +98,7 @@ async function storeMessage(msg: any): Promise<boolean> {
     msg.message?.videoMessage?.caption ||
     "";
   if (!content.trim()) return false;
-  const senderNumber = (msg.key.participant || msg.key.remoteJid || "").split("@")[0].split(":")[0];
+  const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
   await db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: session.id, externalId: msg.key.id } },
     create: {
@@ -132,16 +133,24 @@ async function handleIncoming(sock: any) {
 export async function syncGroupHistory(jid: string, count = 100): Promise<number> {
   const s = state();
   if (!s.sock || s.status !== "WORKING") return 0;
-  let saved = 0;
   try {
-    const history: any[] = await s.sock.fetchMessageHistory(jid, undefined, count);
-    for (const msg of history ?? []) {
-      if (await storeMessage(msg).catch(() => false)) saved++;
-    }
+    // Baileys v7: fetchMessageHistory(count, oldestMsgKey, oldestMsgTimestamp)
+    // meminta history-sync on-demand ke server WA; pesan hasil sync masuk
+    // lewat messages.upsert (type "append") dan disimpan handleIncoming.
+    const session = await db.session.findFirst({ where: { engine: "BAILEYS" }, orderBy: { createdAt: "asc" } });
+    const latest = session
+      ? await db.messageLog.findFirst({ where: { sessionId: session.id, groupJid: jid }, orderBy: { timestamp: "desc" } })
+      : null;
+    const oldestKey: any = latest?.externalId
+      ? { remoteJid: jid, fromMe: false, id: latest.externalId }
+      : { remoteJid: jid, fromMe: false, id: "" };
+    const oldestTs = latest ? latest.timestamp.getTime() : Date.now();
+    await s.sock.fetchMessageHistory(count, oldestKey, oldestTs);
+    return 1; // permintaan terkirim; penyimpanan terjadi asinkron via events
   } catch (e) {
     console.warn(`[baileys-internal] sync riwayat ${jid} gagal:`, e instanceof Error ? e.message : e);
+    return 0;
   }
-  return saved;
 }
 
 /** Mulai koneksi Baileys internal bila belum berjalan. Aman dipanggil berulang. */
