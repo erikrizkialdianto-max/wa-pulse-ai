@@ -4,6 +4,9 @@ import { decryptSecret } from "@/lib/crypto";
 export interface ResolvedSettings {
   geminiApiKey: string;
   geminiModel: string;
+  aiProvider: string;
+  openRouterApiKey: string;
+  openRouterModel: string;
   enableVision: boolean;
   r2AccountId: string;
   r2AccessKey: string;
@@ -30,6 +33,9 @@ export async function getSettings(): Promise<ResolvedSettings> {
   return {
     geminiApiKey: decryptSecret(row.geminiApiKey) || process.env.GEMINI_API_KEY || "",
     geminiModel: row.geminiModel || "gemini-3.5-flash-lite",
+    aiProvider: row.aiProvider || "gemini",
+    openRouterApiKey: decryptSecret(row.openRouterApiKey) || process.env.OPENROUTER_API_KEY || "",
+    openRouterModel: row.openRouterModel || "openrouter/free",
     enableVision: row.enableVision,
     r2AccountId: row.r2AccountId || process.env.R2_ACCOUNT_ID || "",
     r2AccessKey: row.r2AccessKey || process.env.R2_ACCESS_KEY_ID || "",

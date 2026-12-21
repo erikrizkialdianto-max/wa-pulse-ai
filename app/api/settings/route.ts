@@ -8,6 +8,9 @@ import { getSettings } from "@/lib/settings";
 const updateSchema = z.object({
   geminiApiKey: z.string().optional(),
   geminiModel: z.string().optional(),
+  aiProvider: z.enum(["gemini", "openrouter"]).optional(),
+  openRouterApiKey: z.string().optional(),
+  openRouterModel: z.string().optional(),
   enableVision: z.boolean().optional(),
   r2AccountId: z.string().nullable().optional(),
   r2AccessKey: z.string().nullable().optional(),
@@ -45,6 +48,10 @@ export async function GET(req: Request) {
       geminiApiKey: maskSecret(row.geminiApiKey || resolved.geminiApiKey),
       hasGeminiKey: Boolean(resolved.geminiApiKey),
       geminiModel: row.geminiModel,
+      aiProvider: row.aiProvider,
+      openRouterApiKey: maskSecret(row.openRouterApiKey || resolved.openRouterApiKey),
+      hasOpenRouterKey: Boolean(resolved.openRouterApiKey),
+      openRouterModel: row.openRouterModel,
       enableVision: row.enableVision,
       r2AccountId: row.r2AccountId,
       r2AccessKey: row.r2AccessKey,
@@ -79,7 +86,7 @@ export async function PUT(req: Request) {
   if (!parsed.success) return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message }, { status: 400 });
 
   const data = parsed.data as Record<string, unknown>;
-  for (const field of ["geminiApiKey", "r2SecretKey", "webhookSecret"] as const) {
+  for (const field of ["geminiApiKey", "openRouterApiKey", "r2SecretKey", "webhookSecret"] as const) {
     const value = data[field];
     if (typeof value === "string" && value.length > 0 && !isMasked(value)) {
       data[field] = encryptSecret(value);

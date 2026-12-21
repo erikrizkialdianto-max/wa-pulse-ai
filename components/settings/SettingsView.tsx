@@ -16,6 +16,10 @@ interface SettingsShape {
   geminiApiKey: string;
   hasGeminiKey: boolean;
   geminiModel: string;
+  aiProvider: string;
+  openRouterApiKey: string;
+  hasOpenRouterKey: boolean;
+  openRouterModel: string;
   enableVision: boolean;
   r2AccountId: string | null;
   r2AccessKey: string | null;
@@ -65,6 +69,9 @@ export function SettingsView() {
 
   const [dGeminiKey, setDGeminiKey] = useState("");
   const [dGeminiModel, setDGeminiModel] = useState("gemini-3.5-flash-lite");
+  const [dAiProvider, setDAiProvider] = useState("openrouter");
+  const [dOrKey, setDOrKey] = useState("");
+  const [dOrModel, setDOrModel] = useState("openrouter/free");
   const [dEnableVision, setDE] = useState(true);
   const [dEnableVisionState, setDEState] = useState(true);
   const [dPrompt, setDPrompt] = useState("");
@@ -91,6 +98,8 @@ export function SettingsView() {
       setDAutoRead(s.autoReadMessages); setDAutoReject(s.autoRejectCalls);
       setDAuthBackend(s.authStateBackend);
       setDGeminiModel(s.geminiModel);
+      setDAiProvider(s.aiProvider || "openrouter");
+      setDOrModel(s.openRouterModel || "openrouter/free");
       setDE(s.enableVision);
       setDPrompt(s.defaultSystemPrompt);
       setDR2Account(s.r2AccountId ?? ""); setDR2Access(s.r2AccessKey ?? "");
@@ -131,7 +140,11 @@ export function SettingsView() {
       const data = await apiFetch<{ reply: string }>("/api/settings/test-gemini", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dGeminiKey.trim() ? { apiKey: dGeminiKey.trim() } : {}),
+        body: JSON.stringify(
+          dAiProvider === "openrouter"
+            ? { provider: "openrouter", apiKey: dOrKey.trim() || undefined, model: dOrModel }
+            : { provider: "gemini", apiKey: dGeminiKey.trim() || undefined, model: dGeminiModel },
+        ),
       });
       toast.success(`Gemini terhubung: "${data.reply}"`);
     } catch (e) {
@@ -277,6 +290,19 @@ export function SettingsView() {
           <CardHeader><CardTitle>Tab B — AI Summarizer (Gemini)</CardTitle></CardHeader>
           <CardContent className="space-y-5">
             <div className="space-y-1.5">
+              <Label htmlFor="ai-provider">Provider AI</Label>
+              <select
+                id="ai-provider"
+                value={dAiProvider}
+                onChange={(e) => setDAiProvider(e.target.value)}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="openrouter">OpenRouter (disarankan — model gratis/router)</option>
+                <option value="gemini">Google Gemini</option>
+              </select>
+              <p className="text-xs text-muted-foreground">OpenRouter dipakai untuk rangkuman teks dan analisis gambar; Gemini tetap tersedia untuk audio/video.</p>
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="gemini-key">GEMINI_API_KEY</Label>
               <div className="flex gap-2">
                 <Input
@@ -318,6 +344,22 @@ export function SettingsView() {
               </label>
             </div>
 
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="or-key">OPENROUTER_API_KEY</Label>
+                <Input id="or-key" type="password" value={dOrKey} onChange={(e) => setDOrKey(e.target.value)} placeholder={settings.hasOpenRouterKey ? `Tersimpan (${settings.openRouterApiKey}) — isi untuk mengganti` : "sk-or-…"} className="font-mono tabular-nums" autoComplete="off" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="or-model">Model OpenRouter</Label>
+                <Input id="or-model" value={dOrModel} onChange={(e) => setDOrModel(e.target.value)} placeholder="openrouter/free" className="font-mono tabular-nums" list="or-models" />
+                <datalist id="or-models">
+                  <option value="openrouter/free" />
+                  <option value="google/gemini-2.0-flash-001" />
+                  <option value="meta-llama/llama-3.3-70b-instruct:free" />
+                </datalist>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="master-prompt">Master System Prompt</Label>
               <textarea
@@ -336,6 +378,9 @@ export function SettingsView() {
                 put({
                   ...(dGeminiKey.trim() ? { geminiApiKey: dGeminiKey.trim() } : {}),
                   geminiModel: dGeminiModel,
+                  aiProvider: dAiProvider,
+                  openRouterModel: dOrModel,
+                  ...(dOrKey.trim() ? { openRouterApiKey: dOrKey.trim() } : {}),
                   enableVision: dEnableVision,
                   defaultSystemPrompt: dPrompt,
                 })

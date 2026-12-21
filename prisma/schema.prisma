@@ -105,6 +105,9 @@ model SystemSetting {
   id                    Int      @id @default(1)
   geminiApiKey          String?  @db.Text
   geminiModel           String   @default("gemini-3.5-flash-lite")
+  aiProvider            String   @default("openrouter")
+  openRouterApiKey      String?  @db.Text
+  openRouterModel       String   @default("openrouter/free")
   enableVision          Boolean  @default(true)
   r2AccountId           String?
   r2AccessKey           String?
