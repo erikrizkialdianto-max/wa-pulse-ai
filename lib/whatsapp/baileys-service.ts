@@ -97,7 +97,8 @@ async function storeMessage(msg: any): Promise<boolean> {
     msg.message?.imageMessage?.caption ||
     msg.message?.videoMessage?.caption ||
     "";
-  if (!content.trim()) return false;
+  const finalContent = content.trim() || "[media tanpa teks]";
+  if (!finalContent) return false;
   const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
   await db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: session.id, externalId: msg.key.id } },
@@ -109,7 +110,7 @@ async function storeMessage(msg: any): Promise<boolean> {
       senderNumber,
       senderName: msg.pushName || senderNumber,
       messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
-      content,
+      content: finalContent,
       timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
     },
     update: {},
@@ -118,9 +119,13 @@ async function storeMessage(msg: any): Promise<boolean> {
 }
 
 async function handleIncoming(sock: any) {
-  sock.ev.on("messages.upsert", async ({ messages }: { messages: any[] }) => {
+  sock.ev.on("messages.upsert", async ({ messages, type }: { messages: any[]; type?: string }) => {
     for (const msg of messages) {
-      await storeMessage(msg).catch(() => null);
+      const jid: string | undefined = msg?.key?.remoteJid;
+      const saved = await storeMessage(msg).catch(() => false);
+      if (jid?.endsWith("@g.us")) {
+        console.log(`[baileys-internal] pesan grup ${jid} (type=${type ?? "?"}) tersimpan=${saved}`);
+      }
     }
   });
 }
