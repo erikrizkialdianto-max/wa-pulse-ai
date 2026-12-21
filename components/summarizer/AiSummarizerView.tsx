@@ -162,6 +162,12 @@ export function AiSummarizerView() {
   const runNow = async (group: GroupConfig) => {
     setRunningId(group.id);
     try {
+      // Prompt yang sedang ditulis di kolom untuk grup ini disimpan dulu,
+      // agar AI merangkum spesifik sesuai tulisan tersebut — bukan prompt
+      // master bawaan sistem.
+      if (selectedGroup?.id === group.id && (promptDraft.trim() || null) !== (group.customPrompt || null)) {
+        await patchGroup(group.id, { customPrompt: promptDraft.trim() || null }, { ...group, customPrompt: promptDraft.trim() || null });
+      }
       const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; error?: string }>("/api/summarizer/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
