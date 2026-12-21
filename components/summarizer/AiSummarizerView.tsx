@@ -395,6 +395,11 @@ export function AiSummarizerView() {
           <CardContent className="p-0">
             {!selectedReport ? (
               <p className="px-6 py-12 text-center text-sm text-muted-foreground">Belum ada hasil rangkuman. Tekan <strong>Summarize Now</strong> pada grup untuk membuat yang pertama.</p>
+            ) : selectedReport.structuredData.length === 0 ? (
+              <div className="px-6 py-5">
+                <p className="mb-2 text-xs text-muted-foreground">Tidak ada baris terstruktur (unit/harga) pada laporan ini — berikut isi pesan yang dirangkum apa adanya:</p>
+                <pre className="whitespace-pre-wrap rounded-lg border bg-muted/40 p-4 font-mono text-xs leading-relaxed">{selectedReport.markdownSummary}</pre>
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-sm">

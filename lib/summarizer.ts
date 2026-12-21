@@ -4,9 +4,12 @@ import { db } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
 
-export function rowsToMarkdown(rows: SummaryRow[], groupName: string): string {
+export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: { timestamp: Date; senderName: string; content: string }[]): string {
   if (!rows.length) {
-    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada data jual-beli (unit/harga) yang ditemukan pada pesan dalam periode ini.`;
+    const lines = (fallbackMessages ?? []).map(
+      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${m.senderName}*: ${m.content.slice(0, 200)}`,
+    );
+    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan yang diperoleh:\n${lines.join("\n") || "- (tidak ada pesan)"}`;
   }
   const body = rows
     .map((r) => `| ${r.waktu} | ${r.penjual} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media} |`)
@@ -40,7 +43,7 @@ export async function summarizeGroup(groupConfigId: string) {
 
   const periodStart = messages[0].timestamp;
   const periodEnd = messages[messages.length - 1].timestamp;
-  const markdown = rowsToMarkdown(rows, group.groupName);
+  const markdown = rowsToMarkdown(rows, group.groupName, messages);
 
   const report = await db.summaryReport.create({
     data: {
