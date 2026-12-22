@@ -123,6 +123,31 @@ describe("rate limit login", () => {
   });
 });
 
+describe("readCommitHash", () => {
+  it("baca hash dari ref branch dan detached HEAD", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { readCommitHash } = await import("@/lib/commit-hash");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gitdir-"));
+    try {
+      const hash = "a".repeat(40);
+      fs.mkdirSync(path.join(dir, "refs", "heads"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "HEAD"), "ref: refs/heads/main\n");
+      fs.writeFileSync(path.join(dir, "refs", "heads", "main"), hash + "\n");
+      expect(readCommitHash(dir)).toBe(hash);
+
+      fs.writeFileSync(path.join(dir, "HEAD"), "b".repeat(40) + "\n");
+      expect(readCommitHash(dir)).toBe("b".repeat(40));
+
+      expect(readCommitHash(path.join(dir, "tidak-ada"))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("validateServerEnv", () => {
   it("melaporkan variabel wajib yang kosong", () => {
     const prev = { ...process.env };
