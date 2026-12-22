@@ -12,7 +12,6 @@ jobs:
       DATABASE_URL: postgresql://user:pass@localhost:5432/wapulse_ci
       ADMIN_PASSWORD: ci-only-password
       ENCRYPTION_KEY: ci-only-encryption-key-32chars!!
-      NODE_ENV: production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,4 +27,6 @@ jobs:
       - name: Unit tests
         run: npm test
       - name: Build
+        env:
+          NODE_ENV: production
         run: npm run build
