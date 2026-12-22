@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { concludeFromRows } from "@/lib/ai";
+import { listByPeriod } from "@/lib/repositories/messages";
 import { setReportConclusion } from "@/lib/repositories/reports";
 import { findReportWithGroup } from "@/lib/repositories/reports";
+import { mergeConsecutiveMessages } from "@/lib/message-grouping";
 import { getSettings } from "@/lib/settings";
 
 const schema = z.object({ prompt: z.string().max(4000).optional() });
@@ -28,10 +30,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const prompt = parsed.data.prompt?.trim() || report.group.customPrompt?.trim() || settings.defaultSystemPrompt;
 
   try {
+    const periodMessages = mergeConsecutiveMessages(
+      await listByPeriod(report.group.sessionId, report.group.groupJid, report.periodStart, report.periodEnd),
+    );
     const conclusion = await concludeFromRows({
       rows: (report.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"],
       prompt,
       groupName: report.group.groupName,
+      contextMessages: periodMessages,
     });
     if (!conclusion.trim()) {
       return NextResponse.json({ ok: false, error: "AI tidak menghasilkan kesimpulan." }, { status: 502 });

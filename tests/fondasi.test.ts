@@ -200,6 +200,18 @@ describe("formatRowsForConclusion + buildReportSendText", () => {
   });
 });
 
+describe("buildConclusionContext", () => {
+  it("pesan sumber ikut masuk konteks walau baris terstruktur kosong", async () => {
+    const { buildConclusionContext } = await import("@/lib/ai");
+    const ctx = buildConclusionContext([], [
+      { senderName: "Roni", content: "Vario 160 2023 harga 21jt", timestamp: new Date("2026-12-21T07:12:00Z") },
+    ]);
+    expect(ctx).toContain("tidak ada baris terstruktur");
+    expect(ctx).toContain("Roni");
+    expect(ctx).toContain("Vario 160 2023");
+  });
+});
+
 describe("disconnectAlertDue", () => {
   it("alert hanya setelah 5 menit offline dan sekali per episode", async () => {
     const { disconnectAlertDue } = await import("@/lib/disconnect-alert");

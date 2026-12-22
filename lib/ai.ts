@@ -175,19 +175,51 @@ export function formatRowsForConclusion(rows: SummaryRow[]): string {
  * Input AI adalah baris-baris terstruktur (bukan pesan mentah), sehingga
  * kesimpulan selalu berpijak pada data yang sama dengan tabel hasil.
  */
+export interface ConclusionContextMessage {
+  senderName: string;
+  content: string;
+  aiVisionNote?: string | null;
+  timestamp: Date;
+}
+
+/**
+ * Konteks kesimpulan (fungsi murni): baris terstruktur DAN pesan sumbernya.
+ * Tanpa pesan sumber, pertanyaan tentang pengirim/isi percakapan tidak bisa
+ * dijawab bila ekstraksi terstrukturnya kosong (mis. "apa ada anggota roni?").
+ */
+export function buildConclusionContext(
+  rows: SummaryRow[],
+  messages: ConclusionContextMessage[],
+): string {
+  const messageLines = messages.map((m) => {
+    const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
+    const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
+    return `- ${time} ${m.senderName}: ${m.content.slice(0, 300)}${note}`;
+  });
+  return [
+    "Data terstruktur hasil ekstraksi:",
+    formatRowsForConclusion(rows),
+    "",
+    "Pesan percakapan sumbernya:",
+    messageLines.join("\n") || "(tidak ada pesan)",
+  ].join("\n");
+}
+
 export async function concludeFromRows(params: {
   rows: SummaryRow[];
   prompt: string;
   groupName: string;
+  contextMessages?: ConclusionContextMessage[];
 }): Promise<string> {
   const cfg = await getSettings();
-  const instruction = `${params.prompt}\n\nTulis kesimpulan dalam Bahasa Indonesia berdasarkan HANYA data terstruktur berikut. Langsung ke isi, tanpa pendahuluan.`;
+  const instruction = `${params.prompt}\n\nTulis kesimpulan dalam Bahasa Indonesia berdasarkan HANYA data berikut (baris terstruktur dan pesan percakapan sumbernya). Bila data tidak memuat jawaban, nyatakan terus terang. Langsung ke isi, tanpa pendahuluan.`;
+  const context = buildConclusionContext(params.rows, params.contextMessages ?? []);
 
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
-      { role: "user", content: `Grup: ${params.groupName}\n\nData hasil rangkuman:\n${formatRowsForConclusion(params.rows)}` },
+      { role: "user", content: `Grup: ${params.groupName}\n\n${context}` },
     ]);
     return text.trim();
   }
@@ -196,7 +228,7 @@ export async function concludeFromRows(params: {
   const ai = client(cfg.geminiApiKey);
   const res = await ai.models.generateContent({
     model: cfg.geminiModel,
-    contents: `Grup: ${params.groupName}\n\n${instruction}\n\nData hasil rangkuman:\n${formatRowsForConclusion(params.rows)}`,
+    contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${context}`,
   });
   return (res.text ?? "").trim();
 }

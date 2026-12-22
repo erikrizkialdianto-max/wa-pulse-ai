@@ -60,8 +60,9 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   // grup dipakai di tahap 2 (kesimpulan saat Review/kirim), bukan di sini.
   const systemPrompt =
     settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
+  const mergedMessages = mergeConsecutiveMessages(messages);
   const rows = await summarizeStructured({
-    messages: mergeConsecutiveMessages(messages),
+    messages: mergedMessages,
     systemPrompt,
     groupName: group.groupName,
   });
@@ -96,7 +97,7 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
       // kirim kesimpulannya; tanpa prompt khusus kirim tabel ekstraksi.
       let sendText = markdown;
       if (group.customPrompt) {
-        const conclusion = await concludeFromRows({ rows, prompt: group.customPrompt, groupName: group.groupName }).catch(() => "");
+        const conclusion = await concludeFromRows({ rows, prompt: group.customPrompt, groupName: group.groupName, contextMessages: mergedMessages }).catch(() => "");
         if (conclusion.trim()) {
           await setReportConclusion(report.id, conclusion.trim());
           sendText = buildReportSendText(group.groupName, markdown, conclusion);
