@@ -19,7 +19,7 @@ async function GuardedShell({ children }: { children: React.ReactNode }) {
     // Di Vercel/serverless Baileys tidak pernah bisa pairing — gerbang QR
     // akan macet selamanya. Arahkan langsung ke login password cloud.
     if (process.env.VERCEL && gate.state !== "scanning") {
-      redirect("/login?password=1");
+      redirect("/login");
     }
     // Login utama = QR (menunggu scan maupun belum terhubung sama-sama
     // menampilkan gerbang QR; password hanya alternatif dari dalam gerbang).
