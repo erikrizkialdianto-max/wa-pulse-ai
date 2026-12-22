@@ -1,8 +1,10 @@
 import type { SummaryRow } from "@/lib/ai";
 import { summarizeStructured } from "@/lib/ai";
+import { estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
 import { findGroupWithSession, updateGroup } from "@/lib/repositories/groups";
 import { listUnsummarized, markSummarized } from "@/lib/repositories/messages";
 import { createReport, markReportSent } from "@/lib/repositories/reports";
+import { normalizeRecipient } from "@/lib/phone";
 import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
 
@@ -28,7 +30,7 @@ export function resolveReportDestination(
   sessionPhoneNumber: string | null | undefined,
   groupJid: string,
 ): string {
-  return targetRecipient || sessionPhoneNumber || groupJid;
+  return normalizeRecipient(targetRecipient) || sessionPhoneNumber || groupJid;
 }
 
 /**
@@ -49,7 +51,7 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   const systemPrompt =
     group.customPrompt || settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
   const rows = await summarizeStructured({
-    messages,
+    messages: mergeConsecutiveMessages(messages),
     systemPrompt,
     groupName: group.groupName,
   });
@@ -68,6 +70,8 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
     markdownSummary: markdown,
     sentToWa: false,
     destination,
+    messageCount: messages.length,
+    estimatedTokens: estimateTokens(messages),
   });
 
   await markSummarized(messages.map((m) => m.id));

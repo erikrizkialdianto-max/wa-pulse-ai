@@ -4,6 +4,12 @@ import QRCode from "qrcode";
 import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
+import { analyzeMediaWithVision } from "@/lib/ai";
+import { detectMedia } from "@/lib/media-detect";
+import { getSettings } from "@/lib/settings";
+import { storeMedia } from "@/lib/storage";
+
+let downloadMediaMessage: any = null;
 
 /**
  * Layanan Baileys INTERNAL WA-Pulse (tanpa proses/proyek terpisah di port 3100).
@@ -94,14 +100,42 @@ async function storeMessage(msg: any): Promise<boolean> {
   if (!session) return false;
   const group = await findGroupBySessionAndJid(session.id, jid);
   if (!group) return false; // hanya grup terpilih yang disimpan
+  const detected = detectMedia(msg.message);
   const content: string =
     msg.message?.conversation ||
     msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption ||
+    detected.caption ||
     "";
-  const finalContent = content.trim() || "[media tanpa teks]";
-  if (!finalContent) return false;
+
+  // Unduh media asli (foto/video/voice note/dokumen) ke storage agar
+  // rangkuman memakai isi aslinya, bukan sekadar caption.
+  let mediaUrl: string | null = null;
+  let aiVisionNote: string | null = null;
+  if (detected.type !== "TEXT" && downloadMediaMessage) {
+    try {
+      const kind = detected.type.toLowerCase();
+      const buffer: Buffer = await downloadMediaMessage(msg, kind, {}, undefined);
+      if (buffer && buffer.length > 0 && buffer.length <= 20 * 1024 * 1024) {
+        const mimeType = detected.mimeType || (detected.type === "IMAGE" ? "image/jpeg" : detected.type === "VIDEO" ? "video/mp4" : detected.type === "AUDIO" ? "audio/ogg" : "application/octet-stream");
+        const ext = (mimeType.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+        const stored = await storeMedia({
+          sessionId: session.id,
+          fileName: `${msg.key.id}.${ext}`,
+          buffer,
+          mimeType,
+        });
+        mediaUrl = stored.url;
+        const settings = await getSettings();
+        if (settings.enableVision && (settings.geminiApiKey || settings.openRouterApiKey) && ["IMAGE", "AUDIO", "VIDEO"].includes(detected.type)) {
+          aiVisionNote = await analyzeMediaWithVision(buffer, mimeType).catch(() => null);
+        }
+      }
+    } catch {
+      // Media gagal diunduh (mis. kedaluwarsa di server WA) — teksnya tetap disimpan.
+    }
+  }
+
+  const finalContent = content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
   const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
   await storeMessageRecord({
     sessionId: session.id,
@@ -110,8 +144,10 @@ async function storeMessage(msg: any): Promise<boolean> {
     externalId: msg.key.id,
     senderNumber,
     senderName: msg.pushName || senderNumber,
-    messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
+    messageType: detected.type,
     content: finalContent,
+    mediaUrl,
+    aiVisionNote,
     timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
   }).catch(() => null);
   return true;
@@ -198,6 +234,7 @@ export async function ensureBaileysStarted(): Promise<void> {
     const mod: any = await import("@whiskeysockets/baileys");
     const makeWASocket = mod.default;
     const { useMultiFileAuthState: createAuthState, DisconnectReason, fetchLatestBaileysVersion } = mod;
+    downloadMediaMessage = mod.downloadMediaMessage ?? null;
 
     s.status = "STARTING";
     const authDir = path.join(process.cwd(), "storage", "baileys-auth", "default");

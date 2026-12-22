@@ -28,6 +28,7 @@ interface SettingsShape {
   r2BucketName: string | null;
   r2PublicUrl: string | null;
   mediaRetentionDays: number;
+  messageRetentionDays: number;
   defaultSystemPrompt: string;
   delayMinMs: number;
   delayMaxMs: number;
@@ -82,6 +83,7 @@ export function SettingsView() {
   const [dR2Bucket, setDR2Bucket] = useState("");
   const [dR2Public, setDR2Public] = useState("");
   const [dRetention, setDRetention] = useState(7);
+  const [dMessageRetention, setDMessageRetention] = useState(30);
 
   const [dGlobalWebhook, setDGlobalWebhook] = useState("");
   const [dWebhookSecret, setDWebhookSecret] = useState("");
@@ -105,6 +107,7 @@ export function SettingsView() {
       setDR2Account(s.r2AccountId ?? ""); setDR2Access(s.r2AccessKey ?? "");
       setDR2Bucket(s.r2BucketName ?? ""); setDR2Public(s.r2PublicUrl ?? "");
       setDRetention(s.mediaRetentionDays);
+      setDMessageRetention(s.messageRetentionDays);
       setDGlobalWebhook(s.globalWebhookUrl ?? "");
       setDSummaryRecipient(s.summaryRecipient ?? "");
       setDSummaryFormat(s.summaryFormat);
@@ -421,6 +424,11 @@ export function SettingsView() {
                 <Label htmlFor="r2-retention">Retensi media (hari)</Label>
                 <Input id="r2-retention" type="number" min={1} value={dRetention} onChange={(e) => setDRetention(Number(e.target.value))} className="font-mono tabular-nums" />
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="msg-retention">Retensi log pesan (hari)</Label>
+                <Input id="msg-retention" type="number" min={0} value={dMessageRetention} onChange={(e) => setDMessageRetention(Number(e.target.value))} className="font-mono tabular-nums" />
+                <p className="text-[11px] text-muted-foreground">0 = tidak pernah dibersihkan. Hanya pesan mentah yang sudah dirangkum yang dihapus cron; hasil rangkuman tetap disimpan.</p>
+              </div>
             </div>
             <p className="text-xs text-muted-foreground">
               Bila R2 belum lengkap, media disimpan lokal di server dan disajikan lewat `/api/media/...` — URL yang tersimpan di log pesan tetap bekerja di kedua mode.
@@ -439,6 +447,7 @@ export function SettingsView() {
                     r2BucketName: dR2Bucket.trim() || null,
                     r2PublicUrl: dR2Public.trim() || null,
                     mediaRetentionDays: dRetention,
+                    messageRetentionDays: dMessageRetention,
                   })
                 }
               >

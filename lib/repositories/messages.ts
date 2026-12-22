@@ -27,6 +27,13 @@ export function markSummarized(ids: string[]) {
   });
 }
 
+/** Retensi: hapus log pesan mentah yang sudah dirangkum melewati batas umur. Laporan (SummaryReport) tidak ikut terhapus. */
+export function deleteSummarizedOlderThan(cutoff: Date) {
+  return db.messageLog.deleteMany({
+    where: { isSummarized: true, timestamp: { lt: cutoff } },
+  });
+}
+
 export function storeMessage(data: {
   sessionId: string;
   groupConfigId: string;
@@ -36,6 +43,8 @@ export function storeMessage(data: {
   senderName: string;
   messageType: "TEXT" | "IMAGE" | "VIDEO" | "AUDIO" | "DOCUMENT";
   content: string;
+  mediaUrl?: string | null;
+  aiVisionNote?: string | null;
   timestamp: Date;
 }) {
   return db.messageLog.upsert({

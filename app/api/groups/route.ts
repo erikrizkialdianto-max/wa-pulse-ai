@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { normalizeRecipient } from "@/lib/phone";
 import { listGroupsWithSession, upsertGroup } from "@/lib/repositories/groups";
 import { syncGroupHistory } from "@/lib/whatsapp/baileys-service";
 
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
     groupName: parsed.data.groupName,
     isAutoSummarize: parsed.data.isAutoSummarize,
     scheduleCron: parsed.data.scheduleCron,
-    targetRecipient: parsed.data.targetRecipient,
+    targetRecipient: normalizeRecipient(parsed.data.targetRecipient ?? null),
     customPrompt: parsed.data.customPrompt,
   });
 

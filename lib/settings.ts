@@ -17,6 +17,7 @@ export interface ResolvedSettings {
   delayMinMs: number;
   delayMaxMs: number;
   rateLimitDelayMs: number;
+  messageRetentionDays: number;
 }
 
 export async function getSettings(): Promise<ResolvedSettings> {
@@ -46,5 +47,6 @@ export async function getSettings(): Promise<ResolvedSettings> {
     delayMinMs: row.delayMinMs,
     delayMaxMs: row.delayMaxMs,
     rateLimitDelayMs: row.rateLimitDelayMs,
+    messageRetentionDays: row.messageRetentionDays,
   };
 }

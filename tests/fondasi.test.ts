@@ -111,6 +111,77 @@ describe("token QR login cloud", () => {
   });
 });
 
+describe("normalisasi nomor penerima", () => {
+  it("nomor polos lokal 08 menjadi JID internasional; kosong menjadi null", async () => {
+    const { normalizeRecipient, toPlainPhoneInput } = await import("@/lib/phone");
+    expect(normalizeRecipient("0812-3456-789")).toBe("628123456789@s.whatsapp.net");
+    expect(normalizeRecipient("628123456789")).toBe("628123456789@s.whatsapp.net");
+    expect(normalizeRecipient("123@g.us")).toBe("123@g.us");
+    expect(normalizeRecipient("")).toBeNull();
+    expect(normalizeRecipient(null)).toBeNull();
+    expect(toPlainPhoneInput("628123456789@s.whatsapp.net")).toBe("08123456789");
+  });
+
+  it("resolveReportDestination menormalisasi nomor polos tersimpan", async () => {
+    const { resolveReportDestination } = await import("@/lib/summarizer");
+    expect(resolveReportDestination("08123456789", "628111", "123@g.us")).toBe("628123456789@s.whatsapp.net");
+  });
+});
+
+describe("mergeConsecutiveMessages + estimateTokens", () => {
+  const at = (sec: number) => new Date(Date.UTC(2026, 11, 21, 8, 0, sec));
+  const msg = (sec: number, sender: string, content: string) => ({
+    senderName: sender, senderNumber: sender, content, timestamp: at(sec),
+  });
+
+  it("pesan beruntun pengirim sama dalam 2 menit digabung; jeda panjang tidak", async () => {
+    const { mergeConsecutiveMessages } = await import("@/lib/message-grouping");
+    const merged = mergeConsecutiveMessages([
+      msg(0, "A", "[foto vario]"),
+      msg(30, "A", "Vario 160 2023 merah"),
+      msg(90, "A", "Harga 21jt nego"),
+      msg(600, "A", "Repost barang sama"),
+      msg(620, "B", "Minat gan"),
+    ]);
+    expect(merged).toHaveLength(3);
+    expect(merged[0].content).toContain("Harga 21jt nego");
+    expect(merged[0].content).toContain("[foto vario]");
+    expect(merged[1].content).toBe("Repost barang sama");
+    expect(merged[2].senderName).toBe("B");
+  });
+
+  it("estimasi token = total karakter / 4 dibulatkan ke atas", async () => {
+    const { estimateTokens } = await import("@/lib/message-grouping");
+    expect(estimateTokens([{ content: "12345678" }])).toBe(2);
+    expect(estimateTokens([])).toBe(0);
+  });
+});
+
+describe("detectMedia", () => {
+  it("klasifikasikan image/video/audio/sticker/dokumen/teks", async () => {
+    const { detectMedia } = await import("@/lib/media-detect");
+    expect(detectMedia({ imageMessage: { mimetype: "image/jpeg", caption: "cap" } }).type).toBe("IMAGE");
+    expect(detectMedia({ stickerMessage: { mimetype: "image/webp" } }).type).toBe("IMAGE");
+    expect(detectMedia({ videoMessage: { caption: "Obral" } }).type).toBe("VIDEO");
+    expect(detectMedia({ audioMessage: { mimetype: "audio/ogg" } }).type).toBe("AUDIO");
+    expect(detectMedia({ documentMessage: { mimetype: "application/pdf" } }).type).toBe("DOCUMENT");
+    const text = detectMedia({ extendedTextMessage: { text: "halo" } });
+    expect(text.type).toBe("TEXT");
+    expect(text.caption).toBe("halo");
+  });
+});
+
+describe("disconnectAlertDue", () => {
+  it("alert hanya setelah 5 menit offline dan sekali per episode", async () => {
+    const { disconnectAlertDue } = await import("@/lib/disconnect-alert");
+    const t0 = 1_700_000_000_000;
+    expect(disconnectAlertDue({ offlineSince: null, alerted: false }, t0 + 999_999)).toBe(false);
+    expect(disconnectAlertDue({ offlineSince: t0, alerted: false }, t0 + 4 * 60_000)).toBe(false);
+    expect(disconnectAlertDue({ offlineSince: t0, alerted: false }, t0 + 5 * 60_000)).toBe(true);
+    expect(disconnectAlertDue({ offlineSince: t0, alerted: true }, t0 + 60 * 60_000)).toBe(false);
+  });
+});
+
 describe("rate limit login", () => {
   it("memblokir setelah batas percobaan gagal dan pulih setelah jendela lewat", () => {
     const key = "login:test-unit";

@@ -8,7 +8,7 @@ const eslintConfig = defineConfig([
   {
     // Baileys adalah library eksternal bertipe longgar (any) — permukaan
     // interaksinya dikecualikan dari no-explicit-any secara eksplisit.
-    files: ["lib/whatsapp/baileys-service.ts", "lib/bridge.ts"],
+    files: ["lib/whatsapp/baileys-service.ts", "lib/bridge.ts", "lib/media-detect.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
     },

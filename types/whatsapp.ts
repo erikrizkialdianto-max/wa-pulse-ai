@@ -74,6 +74,8 @@ export interface SummaryReport {
   sentToWa: boolean;
   destination: string | null;
   sentAt: string | null;
+  messageCount: number;
+  estimatedTokens: number;
   createdAt: string;
   group?: { groupName: string; groupJid: string };
 }
