@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cronMatches } from "@/lib/cron";
 import { resolveReportDestination, rowsToMarkdown } from "@/lib/summarizer";
+import { kpiSyncPayloadSchema } from "@/lib/kpi-sync-schema";
 import { validateServerEnv } from "@/lib/env";
 import { checkRateLimit, clearAttempts, recordAttempt } from "@/lib/rate-limit";
 
@@ -54,6 +55,39 @@ describe("resolveReportDestination", () => {
   });
   it("keduanya kosong → JID grup asal", () => {
     expect(resolveReportDestination(null, null, "123@g.us")).toBe("123@g.us");
+  });
+});
+
+describe("kpiSyncPayloadSchema (kontrak CakraHR → WA-Pulse)", () => {
+  const valid = {
+    source_system: "CAKRAHR",
+    periode: "2026-12",
+    batch: "1_of_1",
+    data: [{
+      nik: "EMP-0001",
+      nama: "Uji",
+      idempotency_key: "EMP-0001|2026-12",
+      hari_kerja_hadir: 20,
+      hari_dinas_luar: 2,
+      total_menit_terlambat: 15,
+      rata_rata_kpi_harian: 88.5,
+      skor_kpi_final: 90,
+      status_approval: "verified",
+    }],
+  };
+
+  it("payload valid lolos", () => {
+    expect(kpiSyncPayloadSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it("periode bukan YYYY-MM ditolak", () => {
+    expect(kpiSyncPayloadSchema.safeParse({ ...valid, periode: "Desember 2026" }).success).toBe(false);
+  });
+
+  it("batch kosong dan >100 baris ditolak", () => {
+    expect(kpiSyncPayloadSchema.safeParse({ ...valid, data: [] }).success).toBe(false);
+    const big = { ...valid, data: Array.from({ length: 101 }, (_, i) => ({ ...valid.data[0], nik: `E${i}`, idempotency_key: `E${i}|2026-12` })) };
+    expect(kpiSyncPayloadSchema.safeParse(big).success).toBe(false);
   });
 });
 
