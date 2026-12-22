@@ -1,0 +1,9 @@
+# Jangan pernah terunggah ke Vercel: kredensial sesi, backup, artefak build
+storage/
+.next/
+node_modules/
+test-results/
+playwright-report/
+.env.supabase
+.env*.local
+*.log
