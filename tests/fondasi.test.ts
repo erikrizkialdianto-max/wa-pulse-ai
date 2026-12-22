@@ -92,6 +92,25 @@ describe("kpiSyncPayloadSchema (kontrak CakraHR → WA-Pulse)", () => {
   });
 });
 
+describe("token QR login cloud", () => {
+  it("roundtrip valid, tamper & kedaluwarsa ditolak", async () => {
+    const prev = process.env.ENCRYPTION_KEY;
+    process.env.ENCRYPTION_KEY = "unit-test-secret-32chars-minimum!!";
+    try {
+      const { createCloudLoginToken, verifyCloudLoginToken } = await import("@/lib/cloud-qr");
+      const now = 1_700_000_000_000;
+      const token = createCloudLoginToken(now);
+      expect(verifyCloudLoginToken(token, now + 60_000)).toBe(true);
+      expect(verifyCloudLoginToken(token, now + 6 * 60_000)).toBe(false); // >5 menit
+      expect(verifyCloudLoginToken(token.slice(0, -2) + "xx", now)).toBe(false);
+      expect(verifyCloudLoginToken("bukan-token", now)).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = prev;
+    }
+  });
+});
+
 describe("rate limit login", () => {
   it("memblokir setelah batas percobaan gagal dan pulih setelah jendela lewat", () => {
     const key = "login:test-unit";
