@@ -8,7 +8,10 @@ const lastRunKey = new Map<string, string>();
 async function authorized(req: Request) {
   const secret = process.env.CRON_SECRET || "";
   if (!secret) return false;
-  return req.headers.get("x-cron-secret") === secret;
+  // Scheduler lokal memakai x-cron-secret; Vercel Cron mengirim
+  // Authorization: Bearer <CRON_SECRET> otomatis bila env CRON_SECRET ada.
+  const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  return req.headers.get("x-cron-secret") === secret || bearer === secret;
 }
 
 export async function POST(req: Request) {
