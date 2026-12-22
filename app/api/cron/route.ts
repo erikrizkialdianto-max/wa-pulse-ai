@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { cronMatches } from "@/lib/cron";
 import { summarizeGroup } from "@/lib/summarizer";
 
+const lastRunKey = new Map<string, string>();
+
 async function authorized(req: Request) {
   const secret = process.env.CRON_SECRET || "";
   if (!secret) return false;
@@ -19,6 +21,10 @@ export async function POST(req: Request) {
   const results: Array<{ groupId: string; groupName: string; ok: boolean; message: string }> = [];
 
   for (const group of due) {
+    // Cegah dobel-run dalam menit yang sama (ticker scheduler 30 detik).
+    const runKey = `${group.id}@${new Date().toISOString().slice(0, 16)}`;
+    if (!body.force && lastRunKey.get(group.id) === runKey) continue;
+    lastRunKey.set(group.id, runKey);
     try {
       const result = await summarizeGroup(group.id);
       results.push({ groupId: group.id, groupName: group.groupName, ok: true, message: result.sentToWa ? "terkirim ke WA" : "tersimpan (tidak terkirim)" });

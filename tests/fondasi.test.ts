@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cronMatches } from "@/lib/cron";
 import { rowsToMarkdown } from "@/lib/summarizer";
 import { validateServerEnv } from "@/lib/env";
+import { checkRateLimit, clearAttempts, recordAttempt } from "@/lib/rate-limit";
 
 // WIB = UTC+7. 2026-12-21T10:00:00Z == 17:00 WIB.
 const at17Wib = new Date("2026-12-21T10:00:00Z");
@@ -40,6 +41,18 @@ describe("rowsToMarkdown", () => {
     expect(md).toContain("Erikrizki");
     expect(md).toContain("lokasi");
     expect(md).not.toContain("|---|---|");
+  });
+});
+
+describe("rate limit login", () => {
+  it("memblokir setelah batas percobaan gagal dan pulih setelah jendela lewat", () => {
+    const key = "login:test-unit";
+    const t0 = 1_700_000_000_000;
+    clearAttempts(key);
+    for (let i = 0; i < 5; i++) recordAttempt(key, 900_000, t0);
+    expect(checkRateLimit(key, 5, 900_000, t0).allowed).toBe(false);
+    expect(checkRateLimit(key, 5, 900_000, t0 + 900_000).allowed).toBe(true);
+    clearAttempts(key);
   });
 });
 
