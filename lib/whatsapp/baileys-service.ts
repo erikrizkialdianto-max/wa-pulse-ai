@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
-import { db } from "@/lib/db";
+import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
+import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
+import { findFirstBaileysSession } from "@/lib/repositories/sessions";
 
 /**
  * Layanan Baileys INTERNAL WA-Pulse (tanpa proses/proyek terpisah di port 3100).
@@ -88,14 +90,9 @@ async function storeMessage(msg: any): Promise<boolean> {
   const key = msg?.key;
   const jid: string | undefined = key?.remoteJid;
   if (!jid || !key?.id || !jid.endsWith("@g.us")) return false;
-  const session = await db.session.findFirst({
-    where: { engine: "BAILEYS" },
-    orderBy: { createdAt: "asc" },
-  });
+  const session = await findFirstBaileysSession();
   if (!session) return false;
-  const group = await db.groupConfig.findUnique({
-    where: { sessionId_groupJid: { sessionId: session.id, groupJid: jid } },
-  });
+  const group = await findGroupBySessionAndJid(session.id, jid);
   if (!group) return false; // hanya grup terpilih yang disimpan
   const content: string =
     msg.message?.conversation ||
@@ -106,20 +103,16 @@ async function storeMessage(msg: any): Promise<boolean> {
   const finalContent = content.trim() || "[media tanpa teks]";
   if (!finalContent) return false;
   const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
-  await db.messageLog.upsert({
-    where: { sessionId_externalId: { sessionId: session.id, externalId: msg.key.id } },
-    create: {
-      sessionId: session.id,
-      groupConfigId: group.id,
-      groupJid: jid,
-      externalId: msg.key.id,
-      senderNumber,
-      senderName: msg.pushName || senderNumber,
-      messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
-      content: finalContent,
-      timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
-    },
-    update: {},
+  await storeMessageRecord({
+    sessionId: session.id,
+    groupConfigId: group.id,
+    groupJid: jid,
+    externalId: msg.key.id,
+    senderNumber,
+    senderName: msg.pushName || senderNumber,
+    messageType: msg.message?.imageMessage ? "IMAGE" : msg.message?.videoMessage ? "VIDEO" : "TEXT",
+    content: finalContent,
+    timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
   }).catch(() => null);
   return true;
 }
@@ -151,7 +144,7 @@ async function handleIncoming(sock: any) {
 export async function syncGroupHistory(jid: string, count = 100): Promise<number> {
   const s = state();
   if (!s.sock || s.status !== "WORKING") return 0;
-  const session = await db.session.findFirst({ where: { engine: "BAILEYS" }, orderBy: { createdAt: "asc" } }).catch(() => null);
+  const session = await findFirstBaileysSession().catch(() => null);
   if (!session) return 0;
 
   // Baileys v7: fetchMessageHistory(count, oldestMsgKey, oldestMsgTimestamp)
@@ -164,12 +157,9 @@ export async function syncGroupHistory(jid: string, count = 100): Promise<number
   let requested = 0;
   try {
     for (let round = 0; round < 5; round++) {
-      const oldest = await db.messageLog.findFirst({
-        where: { sessionId: session.id, groupJid: jid, externalId: { not: null } },
-        orderBy: { timestamp: "asc" },
-      });
+      const oldest = await findOldestStored(session.id, jid);
       if (!oldest?.externalId) break;
-      const before = await db.messageLog.count({ where: { sessionId: session.id, groupJid: jid } });
+      const before = await countByGroup(session.id, jid);
       const digits = (v: string) => v.replace(/[^0-9]/g, "");
       const senderDigits = digits(oldest.senderNumber ?? "");
       const fromMe = Boolean(
@@ -179,7 +169,7 @@ export async function syncGroupHistory(jid: string, count = 100): Promise<number
       await s.sock.fetchMessageHistory(count, { remoteJid: jid, fromMe, id: oldest.externalId }, oldest.timestamp.getTime());
       requested++;
       await new Promise((r) => setTimeout(r, 4000));
-      const after = await db.messageLog.count({ where: { sessionId: session.id, groupJid: jid } });
+      const after = await countByGroup(session.id, jid);
       if (after <= before) break;
     }
   } catch (e) {
