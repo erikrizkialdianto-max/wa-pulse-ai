@@ -6,8 +6,10 @@
  * (lebih baik gagal jelas di awal daripada error samar di tengah jalan).
  * Di development, hanya diperingatkan keras agar alur lokal tidak terhenti.
  */
-const REQUIRED = ["DATABASE_URL", "ADMIN_PASSWORD", "ENCRYPTION_KEY"] as const;
-const RECOMMENDED = ["API_KEY"] as const;
+// ENCRYPTION_KEY tidak wajib: lib/crypto jatuh ke ADMIN_PASSWORD bila
+// kosong — karena itu ia hanya direkomendasikan, bukan syarat boot.
+const REQUIRED = ["DATABASE_URL", "ADMIN_PASSWORD"] as const;
+const RECOMMENDED = ["API_KEY", "ENCRYPTION_KEY"] as const;
 
 export function validateServerEnv(): { missing: string[]; warnings: string[] } {
   const missing = REQUIRED.filter((key) => !process.env[key]?.trim());

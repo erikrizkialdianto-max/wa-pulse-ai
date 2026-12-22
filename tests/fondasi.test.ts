@@ -51,7 +51,8 @@ describe("validateServerEnv", () => {
     delete process.env.ENCRYPTION_KEY;
     try {
       const result = validateServerEnv();
-      expect(result.missing).toEqual(expect.arrayContaining(["DATABASE_URL", "ADMIN_PASSWORD", "ENCRYPTION_KEY"]));
+      expect(result.missing).toEqual(expect.arrayContaining(["DATABASE_URL", "ADMIN_PASSWORD"]));
+      expect(result.missing).not.toContain("ENCRYPTION_KEY");
     } finally {
       process.env = prev;
     }
