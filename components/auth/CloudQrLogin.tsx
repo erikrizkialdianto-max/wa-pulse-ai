@@ -13,7 +13,7 @@ export function CloudQrLogin({ qrDataUrl }: { qrDataUrl: string }) {
 
         <div className="mt-6 flex justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={qrDataUrl} alt="QR login WA-Pulse" className="size-[260px] rounded-xl bg-white p-2.5" />
+          <img src={qrDataUrl} alt="QR login WA-Pulse" className="size-[300px] rounded-xl bg-white p-2.5 [image-rendering:pixelated]" />
         </div>
 
         <ol className="mx-auto mt-6 max-w-xs list-decimal space-y-1 pl-5 text-left text-sm leading-relaxed text-muted-foreground">

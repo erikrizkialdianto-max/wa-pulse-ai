@@ -19,7 +19,8 @@ function sign(payloadB64: string): string {
 }
 
 export function createCloudLoginToken(now = Date.now()): string {
-  const payload = Buffer.from(JSON.stringify({ exp: now + TTL_MS })).toString("base64url");
+  // Payload kompak (epoch ms saja) agar QR tidak terlalu padat dibaca kamera.
+  const payload = Buffer.from(String(now + TTL_MS)).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
@@ -36,8 +37,8 @@ export function verifyCloudLoginToken(token: string, now = Date.now()): boolean 
   if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return false;
 
   try {
-    const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as { exp?: unknown };
-    return typeof payload.exp === "number" && payload.exp > now;
+    const exp = Number(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    return Number.isFinite(exp) && exp > now;
   } catch {
     return false;
   }

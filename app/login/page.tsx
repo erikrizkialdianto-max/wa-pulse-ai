@@ -27,7 +27,11 @@ export default async function LoginPage({
     if (params.qr) return <CloudQrRedeem token={params.qr} />;
     const host = (await headers()).get("x-forwarded-host") || (await headers()).get("host") || "wa-pulse-ai.vercel.app";
     const token = createCloudLoginToken();
-    const qrDataUrl = await QRCode.toDataURL(`https://${host}/login?qr=${token}`, { margin: 1 });
+    const qrDataUrl = await QRCode.toDataURL(`https://${host}/login?qr=${token}`, {
+      margin: 2,
+      width: 880,
+      errorCorrectionLevel: "M",
+    });
     return <CloudQrLogin qrDataUrl={qrDataUrl} />;
   }
 
