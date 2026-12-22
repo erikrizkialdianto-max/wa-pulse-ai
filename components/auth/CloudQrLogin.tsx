@@ -21,12 +21,7 @@ export function CloudQrLogin({ qrDataUrl }: { qrDataUrl: string }) {
           <li>Ketuk tautan yang muncul — Anda langsung masuk dashboard.</li>
         </ol>
 
-        <p className="mt-6 text-xs text-muted-foreground">
-          Alternatif:{" "}
-          <a href="/login?password=1" className="font-medium text-emerald-500 hover:underline">
-            masuk dengan kata sandi admin
-          </a>
-        </p>
+        <p className="mt-6 text-xs text-muted-foreground">Satu-satunya cara masuk: pindai QR ini dengan kamera HP.</p>
       </div>
     </main>
   );

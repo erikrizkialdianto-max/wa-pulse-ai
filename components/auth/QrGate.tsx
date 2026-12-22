@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 
 interface QrStatus {
   state: "connected" | "scanning" | "offline";
@@ -75,12 +74,7 @@ export function QrGate() {
           <li>Pindai QR di atas sampai status berubah terhubung.</li>
         </ol>
 
-        <p className="mt-6 text-xs text-muted-foreground">
-          Alternatif:{" "}
-          <Link href="/login?password=1" className="font-medium text-emerald-500 hover:underline">
-            masuk dengan kata sandi admin
-          </Link>
-        </p>
+        <p className="mt-6 text-xs text-muted-foreground">Satu-satunya cara masuk: pindai QR dengan WhatsApp nomor bot.</p>
       </div>
     </main>
   );
