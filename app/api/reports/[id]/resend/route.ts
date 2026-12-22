@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { findReportWithGroup, markReportSent } from "@/lib/repositories/reports";
 import { sendViaSession } from "@/lib/whatsapp/send";
 import { resolveReportDestination } from "@/lib/summarizer";
 
@@ -9,10 +9,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (denied) return denied;
   const { id } = await params;
 
-  const report = await db.summaryReport.findUnique({
-    where: { id },
-    include: { group: { include: { session: true } } },
-  });
+  const report = await findReportWithGroup(id);
   if (!report) return NextResponse.json({ ok: false, error: "Laporan tidak ditemukan" }, { status: 404 });
 
   const destination = resolveReportDestination(report.group.targetRecipient, report.group.session.phoneNumber, report.group.groupJid);
@@ -25,6 +22,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     );
   }
 
-  const updated = await db.summaryReport.update({ where: { id }, data: { sentToWa: true, destination, sentAt: new Date() } });
+  const updated = await markReportSent(id, destination, new Date());
   return NextResponse.json({ ok: true, sentToWa: updated.sentToWa, destination });
 }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { encryptSecret } from "@/lib/crypto";
-import { db } from "@/lib/db";
+import { createSession, listSessions } from "@/lib/repositories/sessions";
 import { bridgeConfigured, bridgeRequest } from "@/lib/bridge";
 
 export function publicSession(s: {
@@ -27,10 +27,7 @@ export function publicSession(s: {
 export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
   if (denied) return denied;
-  const sessions = await db.session.findMany({
-    orderBy: { createdAt: "asc" },
-    include: { _count: { select: { messages: true, groupConfigs: true } } },
-  });
+  const sessions = await listSessions();
   return NextResponse.json({
     sessions: sessions.map((s) => ({ ...publicSession(s), _count: s._count })),
   });
@@ -65,18 +62,16 @@ export async function POST(req: Request) {
     } catch { /* sesi DB tetap dibuat; bridge bisa disambungkan manual */ }
   }
 
-  const session = await db.session.create({
-    data: {
-      name: data.name,
-      engine: data.engine,
-      phoneNumber: data.phoneNumber || null,
-      fonnteToken: data.fonnteToken ? encryptSecret(data.fonnteToken) : null,
-      webhookUrl: data.webhookUrl || null,
-      webhookEvents: data.webhookEvents?.length ? data.webhookEvents : ["message"],
-      bridgeSessionId,
-      qrCode,
-      status: data.engine === "FONNTE" && (data.fonnteToken || process.env.FONNTE_TOKEN) ? "WORKING" : "STOPPED",
-    },
+  const session = await createSession({
+    name: data.name,
+    engine: data.engine,
+    phoneNumber: data.phoneNumber || null,
+    fonnteToken: data.fonnteToken ? encryptSecret(data.fonnteToken) : null,
+    webhookUrl: data.webhookUrl || null,
+    webhookEvents: data.webhookEvents?.length ? data.webhookEvents : ["message"],
+    bridgeSessionId,
+    qrCode,
+    status: data.engine === "FONNTE" && (data.fonnteToken || process.env.FONNTE_TOKEN) ? "WORKING" : "STOPPED",
   });
 
   return NextResponse.json({ ok: true, session: publicSession(session) }, { status: 201 });
