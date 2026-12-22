@@ -56,7 +56,7 @@ export function ChatWidget() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            messages: next.filter((m) => m !== GREETING),
+            messages: next.filter((m) => m !== GREETING).slice(-20),
             ...(groupId ? { groupId } : {}),
           }),
         });

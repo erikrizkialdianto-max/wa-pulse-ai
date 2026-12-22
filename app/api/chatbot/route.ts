@@ -12,7 +12,7 @@ const schema = z.object({
   messages: z
     .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }))
     .min(1)
-    .max(20),
+    .max(40),
   groupId: z.string().optional(),
 });
 
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
   );
 
   try {
-    const answer = await chatWithContext({ history: parsed.data.messages, contextText, groupName });
+    const answer = await chatWithContext({ history: parsed.data.messages.slice(-20), contextText, groupName });
     if (!answer) throw new Error("AI tidak menghasilkan jawaban.");
     return NextResponse.json({ ok: true, answer });
   } catch (e) {
