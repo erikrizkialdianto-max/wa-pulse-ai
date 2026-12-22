@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cronMatches } from "@/lib/cron";
-import { rowsToMarkdown } from "@/lib/summarizer";
+import { resolveReportDestination, rowsToMarkdown } from "@/lib/summarizer";
 import { validateServerEnv } from "@/lib/env";
 import { checkRateLimit, clearAttempts, recordAttempt } from "@/lib/rate-limit";
 
@@ -41,6 +41,19 @@ describe("rowsToMarkdown", () => {
     expect(md).toContain("Erikrizki");
     expect(md).toContain("lokasi");
     expect(md).not.toContain("|---|---|");
+  });
+});
+
+describe("resolveReportDestination", () => {
+  it("targetRecipient grup menang bila diisi", () => {
+    expect(resolveReportDestination("628999@s.whatsapp.net", "628111", "123@g.us")).toBe("628999@s.whatsapp.net");
+  });
+  it("kosong → nomor login QR sesi", () => {
+    expect(resolveReportDestination(null, "628111", "123@g.us")).toBe("628111");
+    expect(resolveReportDestination("", "628111", "123@g.us")).toBe("628111");
+  });
+  it("keduanya kosong → JID grup asal", () => {
+    expect(resolveReportDestination(null, null, "123@g.us")).toBe("123@g.us");
   });
 });
 

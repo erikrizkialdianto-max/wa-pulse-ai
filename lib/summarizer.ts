@@ -18,6 +18,18 @@ export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMe
 }
 
 /**
+ * Tujuan pengiriman laporan (fungsi murni, teruji unit test):
+ * targetRecipient grup bila diisi, else nomor login QR sesi, else JID grup asal.
+ */
+export function resolveReportDestination(
+  targetRecipient: string | null | undefined,
+  sessionPhoneNumber: string | null | undefined,
+  groupJid: string,
+): string {
+  return targetRecipient || sessionPhoneNumber || groupJid;
+}
+
+/**
  * Rangkum pesan yang belum dirangkum pada satu grup dan simpan laporan.
  * Default: langsung kirim ke WA (dipakai scheduler otomatis). Panggilan
  * manual dari dashboard mengirim { send: false } sehingga hasilnya
@@ -51,6 +63,8 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   const periodEnd = messages[messages.length - 1].timestamp;
   const markdown = rowsToMarkdown(rows, group.groupName, messages);
 
+  const destination = resolveReportDestination(group.targetRecipient, group.session.phoneNumber, group.groupJid);
+
   const report = await db.summaryReport.create({
     data: {
       groupId: group.id,
@@ -59,6 +73,7 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
       structuredData: rows as never,
       markdownSummary: markdown,
       sentToWa: false,
+      destination,
     },
   });
 
@@ -68,17 +83,15 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   });
   await db.groupConfig.update({ where: { id: group.id }, data: { lastSummarizedAt: new Date() } });
 
-  // Tujuan utama: nomor yang login via QR (phoneNumber sesi, tercatat
-  // otomatis saat QR tertaut); targetRecipient grup menimpanya bila diisi.
-  const destination = group.targetRecipient || group.session.phoneNumber || group.groupJid;
   if (opts?.send === false) {
     return { report, rows, sentToWa: false, destination };
   }
   if (destination) {
     try {
       await sendViaSession(group.session, destination, markdown);
-      await db.summaryReport.update({ where: { id: report.id }, data: { sentToWa: true } });
-      return { report: { ...report, sentToWa: true }, rows, sentToWa: true, destination };
+      const sentAt = new Date();
+      await db.summaryReport.update({ where: { id: report.id }, data: { sentToWa: true, sentAt } });
+      return { report: { ...report, sentToWa: true, sentAt }, rows, sentToWa: true, destination };
     } catch (e) {
       return { report, rows, sentToWa: false, destination, error: e instanceof Error ? e.message : String(e) };
     }
