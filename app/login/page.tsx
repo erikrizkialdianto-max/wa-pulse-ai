@@ -2,7 +2,6 @@ import { headers } from "next/headers";
 import QRCode from "qrcode";
 import { CloudQrLogin } from "@/components/auth/CloudQrLogin";
 import { CloudQrRedeem } from "@/components/auth/CloudQrRedeem";
-import { PasswordLogin } from "@/components/auth/PasswordLogin";
 import { QrGate } from "@/components/auth/QrGate";
 import { createCloudLoginToken } from "@/lib/cloud-qr";
 
@@ -21,7 +20,8 @@ export default async function LoginPage({
   searchParams: Promise<{ password?: string; qr?: string }>;
 }) {
   const params = await searchParams;
-  if (params.password) return <PasswordLogin />;
+  // Login password admin sudah dihapus permanen — parameter password
+  // diabaikan; semua jalan masuk lewat QR.
 
   if (process.env.VERCEL) {
     if (params.qr) return <CloudQrRedeem token={params.qr} />;

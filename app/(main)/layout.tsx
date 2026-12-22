@@ -8,9 +8,11 @@ import { QrGate } from "@/components/auth/QrGate";
 
 async function GuardedShell({ children }: { children: React.ReactNode }) {
   const token = (await cookies()).get("wa_token")?.value;
-  const passwordAuthed = token && token === dashboardToken();
+  // Cookie sesi hanya diterbitkan oleh penukar QR (cloud) — login password
+  // admin sudah dihapus permanen; QR satu-satunya jalan masuk dashboard.
+  const sessionAuthed = token && token === dashboardToken();
 
-  if (!passwordAuthed) {
+  if (!sessionAuthed) {
     // Gerbang utama: QR WhatsApp tertaut = otomatis masuk dashboard.
     const gate = await getQrGateState();
     if (gate.state === "connected") {
