@@ -45,6 +45,18 @@ test("AI Summarizer menampilkan panel pilih grup dan pemilih sesi", async ({ pag
   await expect(page.locator("#manual-time")).toBeVisible();
 });
 
+test("halaman KPI CakraHR tampil dengan filter periode", async ({ page }) => {
+  test.skip(!ADMIN_PASSWORD, "ADMIN_PASSWORD tidak tersedia di env pengujian");
+  await page.goto("/login?password=1");
+  await page.fill("#username", process.env.ADMIN_USER || "admin");
+  await page.fill("#password", ADMIN_PASSWORD);
+  await page.click('button[type="submit"]');
+  await page.goto("/kpi");
+  await expect(page.getByRole("heading", { name: "KPI CAKRAHR" })).toBeVisible();
+  await expect(page.locator('select[aria-label="Filter periode"]')).toBeVisible();
+  await expect(page.getByText("Total Karyawan")).toBeVisible();
+});
+
 test("Live Logs memiliki filter per grup", async ({ page }) => {
   test.skip(!ADMIN_PASSWORD, "ADMIN_PASSWORD tidak tersedia di env pengujian");
   await page.goto("/login?password=1");

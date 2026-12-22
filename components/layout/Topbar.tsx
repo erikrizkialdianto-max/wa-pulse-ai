@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   sessions: "Sessions",
   summarizer: "AI Summarizer",
   logs: "Live Logs",
+  kpi: "KPI CakraHR",
   webhooks: "Webhooks & API",
   settings: "Settings",
   login: "Login",
