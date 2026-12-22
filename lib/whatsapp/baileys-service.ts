@@ -317,13 +317,27 @@ export async function ensureBaileysStarted(): Promise<void> {
       if (connection === "close") {
         const code = (lastDisconnect?.error as any)?.output?.statusCode;
         const loggedOut = code === DisconnectReason?.loggedOut;
+        console.warn(
+          `[baileys-internal] koneksi tutup: code=${code ?? "-"} loggedOut=${loggedOut} failCount=${s.failCount} err=${(lastDisconnect?.error as any)?.message ?? "-"}`,
+        );
         s.sock = null;
         s.meId = null;
         if (s.intentionalStop) {
           s.status = "STOPPED";
         } else if (loggedOut) {
-          s.status = "FAILED";
+          // 401: WhatsApp mengeluarkan perangkat ini (sesi lama invalid).
+          // Kredensial lama harus dibuang agar Baileys masuk pairing dan
+          // memancarkan QR baru — tanpa ini loop 401 selamanya.
+          s.status = "STARTING";
           s.qrDataUrl = null;
+          s.lastStartAt = 0;
+          try {
+            for (const f of fs.readdirSync(authDir)) fs.rmSync(path.join(authDir, f), { force: true });
+            console.warn("[baileys-internal] auth lama dibersihkan, pairing ulang (QR baru)");
+          } catch (e) {
+            console.warn("[baileys-internal] gagal bersih auth:", e instanceof Error ? e.message : e);
+          }
+          setTimeout(() => { void ensureBaileysStarted(); }, 3000);
         } else {
           s.failCount++;
           s.status = "STARTING";
