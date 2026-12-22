@@ -21,6 +21,25 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
           { key: "X-DNS-Prefetch-Control", value: "off" },
+          {
+            // CSP: script-src masih 'unsafe-inline' karena flight-data inline
+            // bawaan Next.js; nonce per-request adalah peningkatan berikutnya.
+            // Direktif lain (frame-ancestors, base-uri, form-action, object-src,
+            // default-src 'self') sudah ketat dan tidak bergantung nonce.
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline'",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: blob: https:",
+              "font-src 'self' data:",
+              "connect-src 'self'",
+              "object-src 'none'",
+              "base-uri 'self'",
+              "form-action 'self'",
+              "frame-ancestors 'none'",
+            ].join("; "),
+          },
         ],
       },
     ];
