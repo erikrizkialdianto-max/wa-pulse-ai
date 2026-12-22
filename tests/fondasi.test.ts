@@ -212,6 +212,20 @@ describe("buildConclusionContext", () => {
   });
 });
 
+describe("buildChatContext", () => {
+  it("konteks berisi laporan terakhir dan pesan sumbernya", async () => {
+    const { buildChatContext } = await import("@/lib/chatbot-context");
+    const ctx = buildChatContext(
+      [{ groupName: "Jualbeli", createdAt: new Date("2026-12-21T07:24:00Z"), conclusion: "Ada 3 unit vario", markdownSummary: "md" }],
+      [{ groupName: "Jualbeli", senderName: "Roni", content: "Vario 160 harga 21jt", aiVisionNote: "foto motor merah", timestamp: new Date("2026-12-21T07:12:00Z") }],
+    );
+    expect(ctx).toContain("Ada 3 unit vario");
+    expect(ctx).toContain("Roni");
+    expect(ctx).toContain("foto motor merah");
+    expect(buildChatContext([], [])).toContain("belum ada data");
+  });
+});
+
 describe("disconnectAlertDue", () => {
   it("alert hanya setelah 5 menit offline dan sekali per episode", async () => {
     const { disconnectAlertDue } = await import("@/lib/disconnect-alert");

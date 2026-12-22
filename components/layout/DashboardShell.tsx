@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ChatWidget } from "@/components/chat/ChatWidget";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 
@@ -15,6 +16,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <Topbar onMenu={() => setMobileOpen(true)} onToggleCollapse={() => setCollapsed((v) => !v)} />
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 lg:px-8">{children}</main>
       </div>
+      <ChatWidget />
     </div>
   );
 }
