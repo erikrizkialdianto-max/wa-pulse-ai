@@ -51,14 +51,23 @@ export function ChatWidget() {
     setInput("");
     setSending(true);
     try {
-      const data = await apiFetch<{ answer: string }>("/api/chatbot", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: next.filter((m) => m !== GREETING),
-          ...(groupId ? { groupId } : {}),
-        }),
-      });
+      const ask = () =>
+        apiFetch<{ answer: string }>("/api/chatbot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            messages: next.filter((m) => m !== GREETING),
+            ...(groupId ? { groupId } : {}),
+          }),
+        });
+      let data: { answer: string };
+      try {
+        data = await ask();
+      } catch {
+        // Provider AI gratis kadang timeout/429 sesaat — coba sekali lagi.
+        await new Promise((r) => setTimeout(r, 2000));
+        data = await ask();
+      }
       setMessages([...next, { role: "assistant", content: data.answer }]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Chatbot gagal menjawab");
