@@ -5,7 +5,7 @@ import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
 import { analyzeMediaWithVision } from "@/lib/ai";
-import { detectMedia } from "@/lib/media-detect";
+import { detectMedia, unwrapMessageContent } from "@/lib/media-detect";
 import { getSettings } from "@/lib/settings";
 import { storeMedia } from "@/lib/storage";
 
@@ -107,9 +107,10 @@ async function storeMessage(msg: any): Promise<boolean> {
   const group = await findGroupBySessionAndJid(session.id, jid);
   if (!group) return false; // hanya grup terpilih yang disimpan
   const detected = detectMedia(msg.message);
+  const unwrapped = unwrapMessageContent(msg.message);
   const content: string =
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
+    unwrapped.conversation ||
+    unwrapped.extendedTextMessage?.text ||
     detected.caption ||
     "";
 
@@ -136,8 +137,11 @@ async function storeMessage(msg: any): Promise<boolean> {
         });
         mediaUrl = stored.url;
         const settings = await getSettings();
-        if (settings.enableVision && (settings.geminiApiKey || settings.openRouterApiKey) && ["IMAGE", "AUDIO", "VIDEO"].includes(detected.type)) {
-          aiVisionNote = await analyzeMediaWithVision(buffer, mimeType).catch(() => null);
+        if (settings.enableVision && (settings.geminiApiKey || settings.openRouterApiKey) && ["IMAGE", "AUDIO", "VIDEO", "DOCUMENT"].includes(detected.type)) {
+          aiVisionNote = await analyzeMediaWithVision(buffer, mimeType).catch((e) => {
+            console.warn("[vision] gagal:", e instanceof Error ? e.message : e);
+            return null;
+          });
         }
       }
     } catch (e) {
@@ -313,13 +317,27 @@ export async function ensureBaileysStarted(): Promise<void> {
       if (connection === "close") {
         const code = (lastDisconnect?.error as any)?.output?.statusCode;
         const loggedOut = code === DisconnectReason?.loggedOut;
+        console.warn(
+          `[baileys-internal] koneksi tutup: code=${code ?? "-"} loggedOut=${loggedOut} failCount=${s.failCount} err=${(lastDisconnect?.error as any)?.message ?? "-"}`,
+        );
         s.sock = null;
         s.meId = null;
         if (s.intentionalStop) {
           s.status = "STOPPED";
         } else if (loggedOut) {
-          s.status = "FAILED";
+          // 401: WhatsApp mengeluarkan perangkat ini (sesi lama invalid).
+          // Kredensial lama harus dibuang agar Baileys masuk pairing dan
+          // memancarkan QR baru — tanpa ini loop 401 selamanya.
+          s.status = "STARTING";
           s.qrDataUrl = null;
+          s.lastStartAt = 0;
+          try {
+            for (const f of fs.readdirSync(authDir)) fs.rmSync(path.join(authDir, f), { force: true });
+            console.warn("[baileys-internal] auth lama dibersihkan, pairing ulang (QR baru)");
+          } catch (e) {
+            console.warn("[baileys-internal] gagal bersih auth:", e instanceof Error ? e.message : e);
+          }
+          setTimeout(() => { void ensureBaileysStarted(); }, 3000);
         } else {
           s.failCount++;
           s.status = "STARTING";

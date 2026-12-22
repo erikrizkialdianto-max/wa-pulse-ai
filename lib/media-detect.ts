@@ -7,11 +7,30 @@ export interface DetectedMedia {
 }
 
 /**
+ * Lepas pembungkus pesan sementara (ephemeral), sekali lihat (viewOnce),
+ * dan dokumen ber-caption (documentWithCaption) sampai isi aslinya.
+ */
+export function unwrapMessageContent(message: Record<string, any> | undefined | null): Record<string, any> {
+  let current: Record<string, any> = message ?? {};
+  for (let depth = 0; depth < 5; depth++) {
+    const inner =
+      current.ephemeralMessage?.message ??
+      current.viewOnceMessage?.message ??
+      current.viewOnceMessageV2?.message ??
+      current.viewOnceMessageV2Extension?.message ??
+      current.documentWithCaptionMessage?.message;
+    if (!inner || typeof inner !== "object") break;
+    current = inner as Record<string, any>;
+  }
+  return current;
+}
+
+/**
  * Deteksi jenis pesan Baileys dari objek message mentah (fungsi murni).
  * Stiker adalah gambar WebP → IMAGE. Pesan teks biasa → TEXT tanpa media.
  */
-export function detectMedia(message: Record<string, any> | undefined | null): DetectedMedia {
-  const msg = message ?? {};
+export function detectMedia(rawMessage: Record<string, any> | undefined | null): DetectedMedia {
+  const msg = unwrapMessageContent(rawMessage);
   const from = (key: string) => (msg[key] ?? {}) as Record<string, any>;
 
   const oneOf = (keys: Record<string, DetectedMediaType>): DetectedMedia | null => {

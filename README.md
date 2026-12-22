@@ -82,7 +82,7 @@ Cek kesehatan kapan saja: `GET /api/health` → `{"status":"ok","commit":"<hash>
 - **AI** — diatur di halaman Settings (terenkripsi di database), provider
   OpenRouter (model teks `OPENROUTER_API_KEY`) atau Gemini. Media dibaca
   model vision khusus (`OPENROUTER_VISION_MODEL`, default
-  `google/gemini-2.0-flash-001`); audio/voice note lewat `input_audio`.
+  `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`); audio/voice note lewat `input_audio`, video lewat `video_url`, PDF/dokumen teks dibaca isinya.
 - **R2** — diatur di Settings (tab Storage) atau env `R2_*`; bila belum
   lengkap, media disimpan lokal di `storage/` dan disajikan lewat
   `/api/media/...`. Bucket saat ini: `cakrahr-attendance-photos` dipakai
