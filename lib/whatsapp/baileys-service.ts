@@ -204,12 +204,12 @@ export async function ensureBaileysStarted(): Promise<void> {
   try {
     const mod: any = await import("@whiskeysockets/baileys");
     const makeWASocket = mod.default;
-    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = mod;
+    const { useMultiFileAuthState: createAuthState, DisconnectReason, fetchLatestBaileysVersion } = mod;
 
     s.status = "STARTING";
     const authDir = path.join(process.cwd(), "storage", "baileys-auth", "default");
     fs.mkdirSync(authDir, { recursive: true });
-    const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
+    const { state: authState, saveCreds } = await createAuthState(authDir);
     let version: any;
     try {
       version = (await Promise.race([
