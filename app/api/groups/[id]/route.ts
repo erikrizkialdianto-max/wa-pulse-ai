@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { normalizeRecipient } from "@/lib/phone";
 
 const patchSchema = z.object({
   groupName: z.string().min(1).max(160).optional(),
@@ -18,7 +19,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message }, { status: 400 });
 
-  const group = await db.groupConfig.update({ where: { id }, data: parsed.data });
+  const data = { ...parsed.data };
+  if (data.targetRecipient !== undefined) data.targetRecipient = normalizeRecipient(data.targetRecipient);
+
+  const group = await db.groupConfig.update({ where: { id }, data });
   return NextResponse.json({ ok: true, group });
 }
 

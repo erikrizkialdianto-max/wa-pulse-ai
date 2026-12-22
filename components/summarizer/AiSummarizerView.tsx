@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Copy, Download, Loader2, Send, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Copy, Download, Eye, Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
+import { toPlainPhoneInput } from "@/lib/phone";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,6 +54,12 @@ export function AiSummarizerView() {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
+  const [recipientDraft, setRecipientDraft] = useState("");
+  const [selectedGroupId, setSelectedGroupId] = useState<string>("");
+  const [sendingPanel, setSendingPanel] = useState(false);
+  const [reportQuery, setReportQuery] = useState("");
+  const [reportFrom, setReportFrom] = useState("");
+  const [reportTo, setReportTo] = useState("");
   const [loading, setLoading] = useState(true);
   const [sessions, setSessions] = useState<SessionPublic[]>([]);
   const [pickerSessionId, setPickerSessionId] = useState("");
@@ -70,6 +77,7 @@ export function AiSummarizerView() {
         apiFetch<{ sessions: SessionPublic[] }>("/api/sessions").catch(() => ({ sessions: [] as SessionPublic[] })),
       ]);
       setGroups(g.groups);
+      setSelectedGroupId((cur) => (cur && g.groups.some((gr) => gr.id === cur) ? cur : g.groups[0]?.id ?? ""));
       setSessions(s.sessions);
       setPickerSessionId((cur) => cur || s.sessions[0]?.id || "");
       setScheduleTimes(Object.fromEntries(g.groups.map((gr) => [gr.id, cronToTime(gr.scheduleCron)])));
@@ -84,11 +92,34 @@ export function AiSummarizerView() {
 
   useEffect(() => { load(); }, []);
 
-  const selectedGroup = groups.find((g) => g.id === reports.find((r) => r.id === selectedReportId)?.groupId) ?? groups[0];
-  const selectedReport = reports.find((r) => r.id === selectedReportId) ?? reports[0];
+  const fetchReports = async () => {
+    const params = new URLSearchParams();
+    if (reportQuery.trim()) params.set("q", reportQuery.trim());
+    if (reportFrom) params.set("from", reportFrom);
+    if (reportTo) params.set("to", reportTo);
+    const qs = params.toString();
+    const r = await apiFetch<{ reports: SummaryReport[] }>(`/api/reports${qs ? `?${qs}` : ""}`);
+    setReports(r.reports);
+  };
 
   useEffect(() => {
-    if (selectedGroup) setPromptDraft(selectedGroup.customPrompt ?? "");
+    const t = setTimeout(() => { void fetchReports().catch(() => null); }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportQuery, reportFrom, reportTo]);
+
+  const selectedGroup = groups.find((g) => g.id === selectedGroupId) ?? groups[0];
+  const selectedGroupReports = useMemo(
+    () => reports.filter((r) => r.groupId === selectedGroup?.id),
+    [reports, selectedGroup?.id],
+  );
+  const selectedReport = selectedGroupReports.find((r) => r.id === selectedReportId) ?? selectedGroupReports[0];
+
+  useEffect(() => {
+    if (selectedGroup) {
+      setPromptDraft(selectedGroup.customPrompt ?? "");
+      setRecipientDraft(toPlainPhoneInput(selectedGroup.targetRecipient));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGroup?.id]);
 
@@ -159,7 +190,18 @@ export function AiSummarizerView() {
     }
   };
 
-  const runNow = async (group: GroupConfig) => {
+  // Sinkron otomatis: setiap sesi terpilih (nomor bot login) memuat daftar
+  // grupnya sendiri dari WhatsApp, lalu diperbarui tiap 30 detik — grup yang
+  // tampil selalu sesuai nomor yang sedang terhubung di sesi itu.
+  useEffect(() => {
+    if (!pickerSessionId) return;
+    loadRemoteGroups(pickerSessionId);
+    const t = setInterval(() => loadRemoteGroups(pickerSessionId), 30000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerSessionId]);
+
+  const runNow = async (group: GroupConfig, send = false) => {
     setRunningId(group.id);
     try {
       // Prompt yang sedang ditulis di kolom untuk grup ini disimpan dulu,
@@ -168,18 +210,67 @@ export function AiSummarizerView() {
       if (selectedGroup?.id === group.id && (promptDraft.trim() || null) !== (group.customPrompt || null)) {
         await patchGroup(group.id, { customPrompt: promptDraft.trim() || null }, { ...group, customPrompt: promptDraft.trim() || null });
       }
-      const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; error?: string }>("/api/summarizer/trigger", {
+      const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; destination?: string; error?: string }>("/api/summarizer/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groupConfigId: group.id }),
+        body: JSON.stringify({ groupConfigId: group.id, send }),
       });
-      toast.success(data.sentToWa ? `Rangkuman ${group.groupName} terkirim ke WA` : "Rangkuman tersimpan sebagai analisa — periksa dulu, lalu klik Kirim ke WA");
+      toast.success(data.sentToWa ? `Rangkuman terkirim ke ${data.destination || "WA"}` : "Rangkuman tersimpan sebagai analisa — periksa dulu, lalu klik Kirim ke WA");
       setSelectedReportId(data.report.id);
+      setSelectedGroupId(group.id);
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Rangkuman gagal");
     } finally {
       setRunningId(null);
+    }
+  };
+
+  /** Simpan prompt + nomor penerima dari panel untuk grup terpilih. */
+  const savePanel = async (group: GroupConfig) => {
+    await patchGroup(group.id, { customPrompt: promptDraft.trim() || null }, { ...group, customPrompt: promptDraft.trim() || null });
+    await patchGroup(group.id, { targetRecipient: recipientDraft.trim() || null }, { ...group, targetRecipient: recipientDraft.trim() || null });
+  };
+
+  /** Review Hasil: analisa baru dari prompt saat ini, tampilkan, belum terkirim. */
+  const reviewHasil = async () => {
+    if (!selectedGroup) return;
+    await savePanel(selectedGroup);
+    await runNow(selectedGroup, false);
+    document.getElementById("hasil-rangkuman")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  /** Simpan & Kirim: simpan panel, rangkum pesan baru lalu kirim; tanpa pesan baru kirim ulang laporan terakhir grup ini. */
+  const simpanDanKirim = async () => {
+    if (!selectedGroup) return;
+    setSendingPanel(true);
+    try {
+      await savePanel(selectedGroup);
+      try {
+        const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; destination?: string }>("/api/summarizer/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ groupConfigId: selectedGroup.id, send: true }),
+        });
+        setSelectedReportId(data.report.id);
+        toast.success(`Rangkuman terkirim ke ${data.destination || "WA"}`);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "";
+        if (!message.includes("Tidak ada pesan baru")) throw e;
+        const latest = reports.find((r) => r.groupId === selectedGroup.id);
+        if (!latest) {
+          toast.error("Belum ada laporan untuk dikirim. Kirim pesan di grup dulu.");
+          return;
+        }
+        const sent = await apiFetch<{ destination?: string }>(`/api/reports/${latest.id}/resend`, { method: "POST" });
+        setSelectedReportId(latest.id);
+        toast.success(`Laporan terakhir dikirim ke ${sent.destination || "WA"}`);
+      }
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengirim rangkuman");
+    } finally {
+      setSendingPanel(false);
     }
   };
 
@@ -250,7 +341,7 @@ export function AiSummarizerView() {
               >
                 <option value="">— pilih sesi —</option>
                 {sessions.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.engine})</option>
+                  <option key={s.id} value={s.id}>{s.name} — {s.phoneNumber ?? "belum terhubung"} ({s.engine})</option>
                 ))}
               </select>
             </div>
@@ -308,7 +399,12 @@ export function AiSummarizerView() {
                 {groups.length === 0 ? (
                   <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">Belum ada grup terpantau. Pilih grup dari halaman Sessions untuk mulai memantau.</td></tr>
                 ) : groups.map((g) => (
-                  <tr key={g.id} className="border-b last:border-0 hover:bg-accent/50">
+                  <tr
+                    key={g.id}
+                    onClick={() => setSelectedGroupId(g.id)}
+                    className={cn("cursor-pointer border-b last:border-0 hover:bg-accent/50", g.id === selectedGroup?.id && "bg-accent/60")}
+                    title="Klik untuk melihat prompt & hasil rangkuman grup ini"
+                  >
                     <td className="px-4 py-3">
                       <p className="font-medium">{g.groupName}</p>
                       <p className="font-mono text-xs tabular-nums text-muted-foreground">{g.groupJid}</p>
@@ -369,7 +465,7 @@ export function AiSummarizerView() {
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-5">
-        <Card className="xl:col-span-3">
+        <Card id="hasil-rangkuman" className="scroll-mt-20 xl:col-span-3">
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle>Hasil Rangkuman AI</CardTitle>
@@ -383,19 +479,35 @@ export function AiSummarizerView() {
                 )}
               </div>
             </div>
-            {reports.length > 0 && (
+            {selectedGroupReports.length > 0 && (
               <select
                 value={selectedReport?.id ?? ""}
                 onChange={(e) => setSelectedReportId(e.target.value)}
                 className="mt-2 h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Pilih laporan"
               >
-                {reports.map((r) => (
+                {selectedGroupReports.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.group?.groupName ?? "Grup"} — {new Date(r.createdAt).toLocaleString("id-ID")} {r.sentToWa ? "(terkirim ke WA)" : ""}
                   </option>
                 ))}
               </select>
+            )}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Input
+                value={reportQuery}
+                onChange={(e) => setReportQuery(e.target.value)}
+                placeholder="Cari unit / penjual / isi laporan…"
+                className="min-w-[200px] flex-1"
+                aria-label="Cari isi laporan"
+              />
+              <Input type="date" value={reportFrom} onChange={(e) => setReportFrom(e.target.value)} className="w-[150px] font-mono tabular-nums" aria-label="Tanggal mulai" />
+              <Input type="date" value={reportTo} onChange={(e) => setReportTo(e.target.value)} className="w-[150px] font-mono tabular-nums" aria-label="Tanggal akhir" />
+            </div>
+            {selectedReport && selectedReport.messageCount > 0 && (
+              <p className="mt-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+                {selectedReport.messageCount} pesan dirangkum · ~{selectedReport.estimatedTokens.toLocaleString("id-ID")} token AI
+              </p>
             )}
           </CardHeader>
           <CardContent className="p-0">
@@ -453,20 +565,32 @@ export function AiSummarizerView() {
               placeholder="Contoh: Kelompokkan pesan pengirim yang sama dalam 5 menit; abaikan basa-basi…"
             />
             <div className="flex items-center justify-between">
-              <Label className="text-xs text-muted-foreground">Penerima laporan (targetRecipient)</Label>
+              <Label className="text-xs text-muted-foreground">Nomor WA penerima laporan — kosong = nomor bot sendiri</Label>
             </div>
-            <RecipientEditor key={selectedGroup?.id} group={selectedGroup} onSaved={load} />
+            <div className="flex gap-2">
+              <Input
+                value={recipientDraft}
+                onChange={(e) => setRecipientDraft(e.target.value)}
+                placeholder="08123456789"
+                inputMode="tel"
+                className="font-mono tabular-nums"
+                aria-label="Nomor WA penerima laporan"
+              />
+              <Button variant="outline" onClick={reviewHasil} disabled={!selectedGroup || runningId === selectedGroup?.id}>
+                <Eye /> Review Hasil
+              </Button>
+            </div>
             <Button
               className="w-full"
-              disabled={!selectedGroup}
-              onClick={async () => {
-                if (!selectedGroup) return;
-                await patchGroup(selectedGroup.id, { customPrompt: promptDraft.trim() || null }, { ...selectedGroup, customPrompt: promptDraft.trim() || null });
-                toast.success("Prompt grup disimpan");
-              }}
+              disabled={!selectedGroup || sendingPanel}
+              onClick={simpanDanKirim}
             >
-              Simpan Prompt Grup
+              {sendingPanel ? <Loader2 className="animate-spin" /> : <Send />} Simpan &amp; Kirim ke WA
             </Button>
+            <p className="text-[11px] text-muted-foreground">
+              Review Hasil menjalankan analisa dari prompt di kolom ini (belum terkirim).
+              Simpan &amp; Kirim menyimpan prompt + nomor (polos 08… otomatis dinormalisasi), merangkum, lalu mengirim.
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -474,36 +598,3 @@ export function AiSummarizerView() {
   );
 }
 
-function RecipientEditor({ group, onSaved }: { group?: GroupConfig; onSaved: () => Promise<void> }) {
-  const [value, setValue] = useState(group?.targetRecipient ?? "");
-  useEffect(() => { setValue(group?.targetRecipient ?? ""); }, [group?.id, group?.targetRecipient]);
-  if (!group) return <p className="text-sm text-muted-foreground">Pilih grup dulu.</p>;
-  return (
-    <div className="flex gap-2">
-      <Input
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder="628…@s.whatsapp.net atau grup@g.us"
-        className="font-mono tabular-nums"
-      />
-      <Button
-        variant="outline"
-        onClick={async () => {
-          try {
-            await apiFetch(`/api/groups/${group.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ targetRecipient: value.trim() || null }),
-            });
-            toast.success("Tujuan laporan disimpan");
-            onSaved();
-          } catch (e) {
-            toast.error(e instanceof Error ? e.message : "Gagal menyimpan");
-          }
-        }}
-      >
-        Simpan
-      </Button>
-    </div>
-  );
-}

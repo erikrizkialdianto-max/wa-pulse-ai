@@ -13,9 +13,30 @@ export function markReportSent(id: string, destination: string, sentAt: Date) {
   });
 }
 
-export function listReports(groupId?: string, take = 20) {
+export interface ReportListFilter {
+  groupId?: string;
+  q?: string;
+  from?: Date;
+  to?: Date;
+}
+
+export function listReports(filter: ReportListFilter = {}, take = 50) {
+  const where: Prisma.SummaryReportWhereInput = {};
+  if (filter.groupId) where.groupId = filter.groupId;
+  if (filter.from || filter.to) {
+    where.createdAt = {
+      ...(filter.from ? { gte: filter.from } : {}),
+      ...(filter.to ? { lte: filter.to } : {}),
+    };
+  }
+  if (filter.q) {
+    where.OR = [
+      { markdownSummary: { contains: filter.q, mode: "insensitive" } },
+      { group: { groupName: { contains: filter.q, mode: "insensitive" } } },
+    ];
+  }
   return db.summaryReport.findMany({
-    where: groupId ? { groupId } : undefined,
+    where,
     orderBy: { createdAt: "desc" },
     take,
     include: { group: { select: { groupName: true, groupJid: true } } },

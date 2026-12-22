@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { cronMatches } from "@/lib/cron";
+import { deleteSummarizedOlderThan } from "@/lib/repositories/messages";
+import { getSettings } from "@/lib/settings";
 import { summarizeGroup } from "@/lib/summarizer";
 
 const lastRunKey = new Map<string, string>();
@@ -36,5 +38,13 @@ export async function POST(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, ran: results.length, results });
+  // Retensi log pesan mentah (0 = tidak pernah dibersihkan).
+  let retentionDeleted = 0;
+  const retentionDays = (await getSettings()).messageRetentionDays;
+  if (retentionDays > 0) {
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    retentionDeleted = (await deleteSummarizedOlderThan(cutoff)).count;
+  }
+
+  return NextResponse.json({ ok: true, ran: results.length, results, retentionDeleted });
 }
