@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { QrGate } from "@/components/auth/QrGate";
 import { PasswordLogin } from "@/components/auth/PasswordLogin";
 
@@ -15,5 +16,7 @@ export default async function LoginPage({
 }) {
   const params = await searchParams;
   if (params.password) return <PasswordLogin />;
+  // Cloud (Vercel): Baileys tidak bisa pairing — login bawaan = password.
+  if (process.env.VERCEL) redirect("/login?password=1");
   return <QrGate />;
 }
