@@ -53,3 +53,8 @@ storage/baileys-auth/
 # backup database lokal
 storage/backups/
 
+
+# artefak Playwright
+test-results/
+playwright-report/
+

@@ -45,3 +45,14 @@ jobs:
         env:
           NODE_ENV: production
         run: npm run build
+      - name: Install Playwright chromium
+        run: npx playwright install --with-deps chromium
+      - name: E2E tests
+        shell: bash
+        run: |
+          nohup npm run start -- -p 3102 > e2e-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3102/login > /dev/null; then break; fi
+            sleep 3
+          done
+          PLAYWRIGHT_BASE_URL=http://127.0.0.1:3102 npm run test:e2e
