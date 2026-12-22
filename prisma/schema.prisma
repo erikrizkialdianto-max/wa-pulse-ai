@@ -103,6 +103,26 @@ model SummaryReport {
   createdAt       DateTime    @default(now())
 }
 
+model KpiSyncRecord {
+  id                  String   @id @default(cuid())
+  sourceSystem        String
+  periode             String
+  batch               String
+  nik                 String
+  nama                String
+  idempotencyKey      String   @unique
+  hariKerjaHadir      Int      @default(0)
+  hariDinasLuar       Int      @default(0)
+  totalMenitTerlambat Int      @default(0)
+  rataRataKpiHarian   Float    @default(0)
+  skorKpiFinal        Float    @default(0)
+  statusApproval      String   @default("verified")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([periode, nik])
+}
+
 model SystemSetting {
   id                    Int      @id @default(1)
   geminiApiKey          String?  @db.Text
