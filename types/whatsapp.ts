@@ -72,6 +72,8 @@ export interface SummaryReport {
   structuredData: SummaryRow[];
   markdownSummary: string;
   sentToWa: boolean;
+  destination: string | null;
+  sentAt: string | null;
   createdAt: string;
   group?: { groupName: string; groupJid: string };
 }

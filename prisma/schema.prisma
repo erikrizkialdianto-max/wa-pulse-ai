@@ -98,6 +98,8 @@ model SummaryReport {
   structuredData  Json
   markdownSummary String      @db.Text
   sentToWa        Boolean     @default(false)
+  destination     String?
+  sentAt          DateTime?
   createdAt       DateTime    @default(now())
 }
 

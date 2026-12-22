@@ -49,3 +49,7 @@ data/media/
 # sesi Baileys internal (QR pairing, berisi kredensial)
 storage/baileys-auth/
 
+
+# backup database lokal
+storage/backups/
+
