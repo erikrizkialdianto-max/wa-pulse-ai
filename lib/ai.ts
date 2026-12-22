@@ -283,12 +283,14 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
   const isAudio = mimeType.startsWith("audio/");
   const prompt = isAudio
     ? "Transkripsikan audio ini persis seperti yang diucapkan, dalam Bahasa Indonesia bila itu bahasanya. Balas hanya teks transkripsinya."
+    : mimeType === "application/pdf" || mimeType.startsWith("text/")
+      ? "Ekstrak dan transkripsikan seluruh teks isi dokumen ini apa adanya (termasuk angka dan nama), dalam Bahasa Indonesia bila isinya Bahasa Indonesia. Balas hanya isi dokumennya."
     : "Deskripsikan media ini secara faktual dan singkat dalam Bahasa Indonesia: objek utama, merek/tipe, warna, teks atau plat nomor yang terbaca. Bila ini video, transkripsikan juga ucapan yang terdengar.";
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     // Model teks gratis (openrouter/free) tidak bisa melihat gambar /
     // mendengar audio — media selalu lewat model vision khusus.
-    const visionModel = process.env.OPENROUTER_VISION_MODEL || "google/gemini-2.0-flash-001";
+    const visionModel = process.env.OPENROUTER_VISION_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free";
     if (mimeType.startsWith("image/")) {
       return openRouterChat(cfg.openRouterApiKey, visionModel, [
         {
@@ -301,7 +303,7 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
       ]);
     }
     if (mimeType.startsWith("audio/")) {
-      const format = (mimeType.split("/")[1] || "ogg").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "ogg";
+      const format = mimeType.split(";")[0].split("/")[1]?.trim() || "ogg";
       return openRouterChat(cfg.openRouterApiKey, visionModel, [
         {
           role: "user",
@@ -325,7 +327,24 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
         },
       ]);
     }
-    throw new Error("Media video belum didukung jalur OpenRouter; gunakan provider Gemini untuk video.");
+    if (mimeType.startsWith("text/")) {
+      // Dokumen teks: isinya langsung bisa dibaca tanpa model.
+      return buffer.toString("utf8").slice(0, 8000).trim();
+    }
+    if (mimeType === "application/pdf") {
+      // PDF lewat part file OpenRouter (model Gemini mendukungnya);
+      // bila model menolak, pemanggil menangkap dan memakai caption.
+      return openRouterChat(cfg.openRouterApiKey, visionModel, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "file", file: { filename: "dokumen.pdf", file_data: `data:${mimeType};base64,${buffer.toString("base64")}` } },
+          ],
+        },
+      ]);
+    }
+    throw new Error(`Jenis media ${mimeType} belum didukung jalur OpenRouter.`);
   }
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);

@@ -165,6 +165,12 @@ describe("detectMedia", () => {
     expect(detectMedia({ videoMessage: { caption: "Obral" } }).type).toBe("VIDEO");
     expect(detectMedia({ audioMessage: { mimetype: "audio/ogg" } }).type).toBe("AUDIO");
     expect(detectMedia({ documentMessage: { mimetype: "application/pdf" } }).type).toBe("DOCUMENT");
+    // Pesan sekali lihat & sementara: isi aslinya di dalam pembungkus.
+    expect(detectMedia({ viewOnceMessage: { message: { imageMessage: { caption: "sekali lihat" } } } }).type).toBe("IMAGE");
+    expect(detectMedia({ ephemeralMessage: { message: { audioMessage: { mimetype: "audio/ogg; codecs=opus" } } } }).type).toBe("AUDIO");
+    const doc = detectMedia({ documentWithCaptionMessage: { message: { documentMessage: { mimetype: "application/pdf", caption: "kontrak" } } } });
+    expect(doc.type).toBe("DOCUMENT");
+    expect(doc.caption).toBe("kontrak");
     const text = detectMedia({ extendedTextMessage: { text: "halo" } });
     expect(text.type).toBe("TEXT");
     expect(text.caption).toBe("halo");

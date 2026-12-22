@@ -358,6 +358,7 @@ export function SettingsView() {
                 <datalist id="or-models">
                   <option value="openrouter/free" />
                   <option value="google/gemini-2.0-flash-001" />
+                  <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" />
                   <option value="meta-llama/llama-3.3-70b-instruct:free" />
                 </datalist>
               </div>
