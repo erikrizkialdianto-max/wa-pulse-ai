@@ -11,6 +11,7 @@ export function KpiDashboardView() {
   const [records, setRecords] = useState<KpiSyncRecordRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [periode, setPeriode] = useState<string>("");
+  const [perusahaan, setPerusahaan] = useState<string>("");
 
   useEffect(() => {
     let alive = true;
@@ -34,9 +35,16 @@ export function KpiDashboardView() {
     [records],
   );
 
+  const perusahaanOptions = useMemo(
+    () => [...new Set(records.map((r) => r.perusahaan).filter(Boolean))].sort(),
+    [records],
+  );
+
   const visible = useMemo(
-    () => (periode ? records.filter((r) => r.periode === periode) : records),
-    [records, periode],
+    () => records.filter(
+      (r) => (!periode || r.periode === periode) && (!perusahaan || r.perusahaan === perusahaan),
+    ),
+    [records, periode, perusahaan],
   );
 
   const summary = useMemo(() => {
@@ -56,17 +64,30 @@ export function KpiDashboardView() {
           <h1 className="font-display text-2xl font-extrabold uppercase tracking-wide">KPI CakraHR</h1>
           <p className="mt-1 text-sm text-muted-foreground">Data KPI karyawan yang tersinkron dari CakraHR ke WA-Pulse.</p>
         </div>
-        <select
-          value={periode}
-          onChange={(e) => setPeriode(e.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 font-mono text-sm tabular-nums shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label="Filter periode"
-        >
-          <option value="">Semua periode</option>
-          {periodes.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={perusahaan}
+            onChange={(e) => setPerusahaan(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Filter perusahaan"
+          >
+            <option value="">Semua perusahaan</option>
+            {perusahaanOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+          <select
+            value={periode}
+            onChange={(e) => setPeriode(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 font-mono text-sm tabular-nums shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Filter periode"
+          >
+            <option value="">Semua periode</option>
+            {periodes.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -104,6 +125,7 @@ export function KpiDashboardView() {
                   <tr className="border-b bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <th className="px-4 py-3 font-semibold">NIK</th>
                     <th className="px-4 py-3 font-semibold">Nama</th>
+                    <th className="px-4 py-3 font-semibold">Perusahaan</th>
                     <th className="px-4 py-3 text-right font-semibold">Hadir</th>
                     <th className="px-4 py-3 text-right font-semibold">Dinas Luar</th>
                     <th className="px-4 py-3 text-right font-semibold">Terlambat (mnt)</th>
@@ -117,6 +139,7 @@ export function KpiDashboardView() {
                     <tr key={r.id} className="border-b last:border-0 hover:bg-accent/50">
                       <td className="px-4 py-2.5 font-mono tabular-nums">{r.nik}</td>
                       <td className="px-4 py-2.5 font-medium">{r.nama}</td>
+                      <td className="px-4 py-2.5 text-muted-foreground">{r.perusahaan || "—"}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.hariKerjaHadir}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.hariDinasLuar}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.totalMenitTerlambat}</td>

@@ -85,6 +85,7 @@ export interface KpiSyncRecordRow {
   batch: string;
   nik: string;
   nama: string;
+  perusahaan: string;
   idempotencyKey: string;
   hariKerjaHadir: number;
   hariDinasLuar: number;
