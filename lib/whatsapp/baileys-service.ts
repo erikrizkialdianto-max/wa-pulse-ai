@@ -180,6 +180,9 @@ export async function syncGroupHistory(jid: string, count = 100): Promise<number
 
 /** Mulai koneksi Baileys internal bila belum berjalan. Aman dipanggil berulang. */
 export async function ensureBaileysStarted(): Promise<void> {
+  // Di Vercel/serverless tidak ada proses persisten untuk soket Baileys —
+  // engine WA di cloud memakai Fonnte. Jangan coba konek di lingkungan ini.
+  if (process.env.VERCEL || process.env.WA_NO_BAILEYS) return;
   const s = state();
   if (s.sock || s.starting) return;
   // Jeda antarpercobaan (backoff eksponensial s.d. 120 dtk): restart dari
