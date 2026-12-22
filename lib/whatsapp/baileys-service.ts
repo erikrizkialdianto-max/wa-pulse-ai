@@ -36,6 +36,8 @@ interface ServiceState {
   groups: InternalGroup[];
   intentionalStop: boolean;
   starting: boolean;
+  lastStartAt: number;
+  failCount: number;
 }
 
 const globalForBaileys = globalThis as unknown as { __waPulseBaileys?: ServiceState };
@@ -51,6 +53,8 @@ function state(): ServiceState {
       groups: [],
       intentionalStop: true,
       starting: false,
+      lastStartAt: 0,
+      failCount: 0,
     };
   }
   return globalForBaileys.__waPulseBaileys;
@@ -188,6 +192,13 @@ export async function syncGroupHistory(jid: string, count = 100): Promise<number
 export async function ensureBaileysStarted(): Promise<void> {
   const s = state();
   if (s.sock || s.starting) return;
+  // Jeda antarpercobaan (backoff eksponensial s.d. 120 dtk): restart dari
+  // timer close + polling status bisa balapan membuka dua soket dengan
+  // kredensial sama, dan reconnect terlalu cepat membuat WhatsApp menolak
+  // login (loop "logging in → Connection Failure").
+  const backoffMs = Math.min(120000, 15000 * 2 ** s.failCount);
+  if (Date.now() - s.lastStartAt < backoffMs) return;
+  s.lastStartAt = Date.now();
   s.starting = true;
   s.intentionalStop = false;
   try {
@@ -221,6 +232,7 @@ export async function ensureBaileysStarted(): Promise<void> {
         s.qrDataUrl = await QRCode.toDataURL(qr, { margin: 1 }).catch(() => null);
       }
       if (connection === "open") {
+        s.failCount = 0;
         s.status = "WORKING";
         s.qrDataUrl = null;
         s.meId = sock.user?.id ?? null;
@@ -238,6 +250,7 @@ export async function ensureBaileysStarted(): Promise<void> {
           s.status = "FAILED";
           s.qrDataUrl = null;
         } else {
+          s.failCount++;
           s.status = "STARTING";
           setTimeout(() => { void ensureBaileysStarted(); }, 3000);
         }
