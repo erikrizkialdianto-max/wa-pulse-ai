@@ -9,6 +9,14 @@ export function listUnsummarized(sessionId: string, groupJid: string, take = 500
   });
 }
 
+export function listByPeriod(sessionId: string, groupJid: string, from: Date, to: Date) {
+  return db.messageLog.findMany({
+    where: { sessionId, groupJid, timestamp: { gte: from, lte: to } },
+    orderBy: { timestamp: "asc" },
+    take: 500,
+  });
+}
+
 export function findOldestStored(sessionId: string, groupJid: string) {
   return db.messageLog.findFirst({
     where: { sessionId, groupJid, externalId: { not: null } },

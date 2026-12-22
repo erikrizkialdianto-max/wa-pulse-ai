@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import { parseSummaryArray } from "@/lib/ai-parse";
 import { getSettings } from "@/lib/settings";
 
 export interface SummaryRow {
@@ -96,10 +97,7 @@ export async function summarizeStructured(params: {
         throw e;
       }
     }
-    const match = text.match(/\[[\s\S]*\]/);
-    if (!match) return [];
-    const parsed = JSON.parse(match[0]) as SummaryRow[];
-    return Array.isArray(parsed) ? parsed : [];
+    return parseSummaryArray(text) as SummaryRow[];
   }
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
@@ -111,8 +109,128 @@ export async function summarizeStructured(params: {
   });
 
   const text = res.text ?? "[]";
-  const parsed = JSON.parse(text) as SummaryRow[];
-  return Array.isArray(parsed) ? parsed : [];
+  return parseSummaryArray(text) as SummaryRow[];
+}
+
+/**
+ * Ringkasan teks bebas mengikuti prompt pengguna apa adanya (mis. prompt
+ * percakapan "apa kesimpulan dari semua percakapan"). Dipakai sebagai
+ * fallback bila ekstraksi tabel terstruktur menghasilkan nol baris.
+ */
+export async function summarizeFreeText(params: {
+  messages: Array<{ senderName: string; senderNumber: string; content: string; aiVisionNote?: string | null; timestamp: Date }>;
+  systemPrompt: string;
+  groupName: string;
+}): Promise<string> {
+  const cfg = await getSettings();
+
+  const grouped = new Map<string, typeof params.messages>();
+  for (const m of params.messages) {
+    const key = m.senderName || m.senderNumber || "anon";
+    const list = grouped.get(key) ?? [];
+    list.push(m);
+    grouped.set(key, list);
+  }
+  const transcript = [...grouped.entries()]
+    .map(([sender, msgs]) => {
+      const lines = msgs.map((m) => {
+        const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
+        const vision = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
+        return `  ${time} ${m.content}${vision}`;
+      });
+      return `${sender}:\n${lines.join("\n")}`;
+    })
+    .join("\n\n");
+
+  const instruction = `${params.systemPrompt}\n\nTulis ringkasan dalam Bahasa Indonesia mengikuti instruksi prompt di atas. Langsung ke isi, tanpa pendahuluan.`;
+
+  if (cfg.aiProvider === "openrouter") {
+    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+    const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
+      { role: "system", content: instruction },
+      { role: "user", content: `Grup: ${params.groupName}\n\nPercakapan:\n${transcript}` },
+    ]);
+    return text.trim();
+  }
+
+  if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
+  const ai = client(cfg.geminiApiKey);
+  const res = await ai.models.generateContent({
+    model: cfg.geminiModel,
+    contents: `Grup: ${params.groupName}\n\n${instruction}\n\nPercakapan:\n${transcript}`,
+  });
+  return (res.text ?? "").trim();
+}
+
+/** Teks baris terstruktur untuk bahan kesimpulan tahap 2 (fungsi murni). */
+export function formatRowsForConclusion(rows: SummaryRow[]): string {
+  if (!rows.length) return "(tidak ada baris terstruktur pada hasil ekstraksi)";
+  return rows
+    .map((r) => `- ${r.waktu} | ${r.penjual} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media}`)
+    .join("\n");
+}
+
+/**
+ * Tahap 2 — kesimpulan dari data hasil ekstraksi mengikuti prompt pengguna.
+ * Input AI adalah baris-baris terstruktur (bukan pesan mentah), sehingga
+ * kesimpulan selalu berpijak pada data yang sama dengan tabel hasil.
+ */
+export interface ConclusionContextMessage {
+  senderName: string;
+  content: string;
+  aiVisionNote?: string | null;
+  timestamp: Date;
+}
+
+/**
+ * Konteks kesimpulan (fungsi murni): baris terstruktur DAN pesan sumbernya.
+ * Tanpa pesan sumber, pertanyaan tentang pengirim/isi percakapan tidak bisa
+ * dijawab bila ekstraksi terstrukturnya kosong (mis. "apa ada anggota roni?").
+ */
+export function buildConclusionContext(
+  rows: SummaryRow[],
+  messages: ConclusionContextMessage[],
+): string {
+  const messageLines = messages.map((m) => {
+    const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
+    const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
+    return `- ${time} ${m.senderName}: ${m.content.slice(0, 300)}${note}`;
+  });
+  return [
+    "Data terstruktur hasil ekstraksi:",
+    formatRowsForConclusion(rows),
+    "",
+    "Pesan percakapan sumbernya:",
+    messageLines.join("\n") || "(tidak ada pesan)",
+  ].join("\n");
+}
+
+export async function concludeFromRows(params: {
+  rows: SummaryRow[];
+  prompt: string;
+  groupName: string;
+  contextMessages?: ConclusionContextMessage[];
+}): Promise<string> {
+  const cfg = await getSettings();
+  const instruction = `${params.prompt}\n\nTulis kesimpulan dalam Bahasa Indonesia berdasarkan HANYA data berikut (baris terstruktur dan pesan percakapan sumbernya). Bila data tidak memuat jawaban, nyatakan terus terang. Langsung ke isi, tanpa pendahuluan.`;
+  const context = buildConclusionContext(params.rows, params.contextMessages ?? []);
+
+  if (cfg.aiProvider === "openrouter") {
+    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+    const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
+      { role: "system", content: instruction },
+      { role: "user", content: `Grup: ${params.groupName}\n\n${context}` },
+    ]);
+    return text.trim();
+  }
+
+  if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
+  const ai = client(cfg.geminiApiKey);
+  const res = await ai.models.generateContent({
+    model: cfg.geminiModel,
+    contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${context}`,
+  });
+  return (res.text ?? "").trim();
 }
 
 export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): Promise<string> {
@@ -123,18 +241,33 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
     : "Deskripsikan media ini secara faktual dan singkat dalam Bahasa Indonesia: objek utama, merek/tipe, warna, teks atau plat nomor yang terbaca. Bila ini video, transkripsikan juga ucapan yang terdengar.";
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
-    if (!mimeType.startsWith("image/")) {
-      throw new Error("Media audio/video tidak didukung jalur OpenRouter; gunakan provider Gemini untuk transkripsi audio/video.");
+    // Model teks gratis (openrouter/free) tidak bisa melihat gambar /
+    // mendengar audio — media selalu lewat model vision khusus.
+    const visionModel = process.env.OPENROUTER_VISION_MODEL || "google/gemini-2.0-flash-001";
+    if (mimeType.startsWith("image/")) {
+      return openRouterChat(cfg.openRouterApiKey, visionModel, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
+          ],
+        },
+      ]);
     }
-    return openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: prompt },
-          { type: "image_url", image_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
-        ],
-      },
-    ]);
+    if (mimeType.startsWith("audio/")) {
+      const format = (mimeType.split("/")[1] || "ogg").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "ogg";
+      return openRouterChat(cfg.openRouterApiKey, visionModel, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "input_audio", input_audio: { data: buffer.toString("base64"), format } },
+          ],
+        },
+      ]);
+    }
+    throw new Error("Media video belum didukung jalur OpenRouter; gunakan provider Gemini untuk video.");
   }
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
