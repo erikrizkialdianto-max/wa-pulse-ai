@@ -233,6 +233,49 @@ export async function concludeFromRows(params: {
   return (res.text ?? "").trim();
 }
 
+/**
+ * Chatbot dashboard: tanya-jawab atas konteks data aplikasi.
+ * Riwayat percakapan dikirim apa adanya; konteks data disuntikkan sebagai
+ * instruksi sistem agar jawaban berpijak pada rangkuman/pesan tersimpan.
+ */
+export async function chatWithContext(params: {
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  contextText: string;
+  groupName?: string;
+}): Promise<string> {
+  const cfg = await getSettings();
+  const system = [
+    "Kamu asisten WA-Pulse (pemantau grup WhatsApp + perangkum AI).",
+    "Jawab HANYA dari konteks data aplikasi berikut; bila jawaban tidak ada di data, katakan terus terang tidak ditemukan di data — jangan mengarang.",
+    "Bahasa Indonesia, ringkas dan jelas, sebutkan nama/waktu bila relevan.",
+    params.groupName ? `Konteks khusus grup: ${params.groupName}` : "Konteks semua grup terpantau.",
+    "",
+    params.contextText,
+  ].join("\n");
+
+  if (cfg.aiProvider === "openrouter") {
+    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+    const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
+      { role: "system", content: system },
+      ...params.history.map((h) => ({ role: h.role, content: h.content })),
+    ]);
+    return text.trim();
+  }
+
+  if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
+  const ai = client(cfg.geminiApiKey);
+  const contents = params.history.map((h) => ({
+    role: h.role === "assistant" ? "model" : "user",
+    parts: [{ text: h.content }],
+  }));
+  const res = await ai.models.generateContent({
+    model: cfg.geminiModel,
+    contents,
+    config: { systemInstruction: system },
+  });
+  return (res.text ?? "").trim();
+}
+
 export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): Promise<string> {
   const cfg = await getSettings();
   const isAudio = mimeType.startsWith("audio/");
@@ -263,6 +306,19 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
           content: [
             { type: "text", text: prompt },
             { type: "input_audio", input_audio: { data: buffer.toString("base64"), format } },
+          ],
+        },
+      ]);
+    }
+    if (mimeType.startsWith("video/")) {
+      // Model vision Gemini via OpenRouter menerima video_url data URI;
+      // bila model menolak formatnya, pemanggil menangkap dan memakai caption.
+      return openRouterChat(cfg.openRouterApiKey, visionModel, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "video_url", video_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
           ],
         },
       ]);

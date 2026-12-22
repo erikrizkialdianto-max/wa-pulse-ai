@@ -17,6 +17,15 @@ export function listByPeriod(sessionId: string, groupJid: string, from: Date, to
   });
 }
 
+export function listRecentMessages(take = 40, groupJid?: string) {
+  return db.messageLog.findMany({
+    where: groupJid ? { groupJid } : undefined,
+    orderBy: { timestamp: "desc" },
+    take,
+    include: { groupConfig: { select: { groupName: true } } },
+  });
+}
+
 export function findOldestStored(sessionId: string, groupJid: string) {
   return db.messageLog.findFirst({
     where: { sessionId, groupJid, externalId: { not: null } },

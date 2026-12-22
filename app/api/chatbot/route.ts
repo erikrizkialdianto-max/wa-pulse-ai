@@ -1,0 +1,84 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { chatWithContext } from "@/lib/ai";
+import { requireApiAuth } from "@/lib/auth";
+import { buildChatContext } from "@/lib/chatbot-context";
+import { checkRateLimit, clientIp, recordAttempt } from "@/lib/rate-limit";
+import { findGroupWithSession } from "@/lib/repositories/groups";
+import { listRecentMessages } from "@/lib/repositories/messages";
+import { listReports } from "@/lib/repositories/reports";
+
+const schema = z.object({
+  messages: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }))
+    .min(1)
+    .max(20),
+  groupId: z.string().optional(),
+});
+
+/**
+ * Chatbot dashboard: tanya-jawab AI atas konteks data aplikasi
+ * (laporan rangkuman + pesan percakapan). Bukan bot WA — tidak membalas
+ * apa pun di WhatsApp.
+ */
+export async function POST(req: Request) {
+  const denied = await requireApiAuth(req);
+  if (denied) return denied;
+
+  const rateKey = `chat:${clientIp(req)}`;
+  const gate = checkRateLimit(rateKey, 20, 60_000);
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { ok: false, error: `Chat terlalu cepat. Coba lagi dalam ${gate.retryAfterSec} detik.` },
+      { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } },
+    );
+  }
+
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message || "Pesan tidak valid." }, { status: 400 });
+  }
+  recordAttempt(rateKey, 60_000);
+
+  let groupName: string | undefined;
+  let groupJid: string | undefined;
+  if (parsed.data.groupId) {
+    const group = await findGroupWithSession(parsed.data.groupId);
+    if (group) {
+      groupName = group.groupName;
+      groupJid = group.groupJid;
+    }
+  }
+
+  const [reports, recent] = await Promise.all([
+    listReports({ groupId: parsed.data.groupId }, 5),
+    listRecentMessages(40, groupJid),
+  ]);
+
+  const contextText = buildChatContext(
+    reports.map((r) => ({
+      groupName: r.group.groupName,
+      createdAt: r.createdAt,
+      conclusion: r.conclusion,
+      markdownSummary: r.markdownSummary,
+    })),
+    [...recent].reverse().map((m) => ({
+      groupName: m.groupConfig?.groupName,
+      senderName: m.senderName,
+      content: m.content,
+      aiVisionNote: m.aiVisionNote,
+      timestamp: m.timestamp,
+    })),
+  );
+
+  try {
+    const answer = await chatWithContext({ history: parsed.data.messages, contextText, groupName });
+    if (!answer) throw new Error("AI tidak menghasilkan jawaban.");
+    return NextResponse.json({ ok: true, answer });
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, error: e instanceof Error ? e.message : "Chatbot gagal menjawab" },
+      { status: 502 },
+    );
+  }
+}

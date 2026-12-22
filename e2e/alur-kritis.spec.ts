@@ -59,6 +59,14 @@ test("halaman KPI CakraHR tampil dengan filter periode", async ({ page, request 
   await expect(page.getByText("Total Karyawan")).toBeVisible();
 });
 
+test("widget chat AI dapat dibuka dari dashboard", async ({ page, request }) => {
+  await requireQrConnected(request);
+  await gotoViaQrSession(page, "/overview");
+  await page.getByRole("button", { name: /chat ai/i }).click();
+  await expect(page.getByText("Asisten AI WA-Pulse")).toBeVisible();
+  await expect(page.getByLabel("Pesan untuk asisten AI")).toBeVisible();
+});
+
 test("Live Logs memiliki filter per grup", async ({ page, request }) => {
   await requireQrConnected(request);
   await gotoViaQrSession(page, "/logs");
