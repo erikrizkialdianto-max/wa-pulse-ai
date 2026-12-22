@@ -249,6 +249,7 @@ export async function chatWithContext(params: {
     "Jawab HANYA dari konteks data aplikasi berikut; bila jawaban tidak ada di data, katakan terus terang tidak ditemukan di data — jangan mengarang.",
     "Pengirim pesan di sebuah grup otomatis adalah ANGGOTA grup itu. Bila nama yang ditanyakan muncul sebagai pengirim pesan di grup, jawab YA dia anggota grup tersebut, sebutkan buktinya (waktu dan isi pesannya). Jangan memperdebatkan definisi keanggotaan dari data.",
     "Bahasa Indonesia, ringkas dan jelas, sebutkan nama/waktu bila relevan.",
+    "Jawab dengan bahasa natural seperti orang ngobrol biasa — JANGAN pakai markdown (tanpa **tebal**, tanpa heading #, tanpa daftar berformat kaku), tanpa simbol berlebihan. Cukup kalimat biasa yang enak dibaca.",
     params.groupName ? `Konteks khusus grup: ${params.groupName}` : "Konteks semua grup terpantau.",
     "",
     params.contextText,

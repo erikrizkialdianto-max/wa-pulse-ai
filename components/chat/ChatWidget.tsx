@@ -121,7 +121,9 @@ export function ChatWidget() {
                 : "bg-muted text-foreground",
             )}
           >
-            {m.content}
+            {m.role === "assistant"
+              ? m.content.replace(/\*\*([\s\S]+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "")
+              : m.content}
           </div>
         ))}
         {sending && (
