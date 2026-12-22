@@ -54,6 +54,7 @@ test("halaman KPI CakraHR tampil dengan filter periode", async ({ page }) => {
   await page.goto("/kpi");
   await expect(page.getByRole("heading", { name: "KPI CAKRAHR" })).toBeVisible();
   await expect(page.locator('select[aria-label="Filter periode"]')).toBeVisible();
+  await expect(page.locator('select[aria-label="Filter perusahaan"]')).toBeVisible();
   await expect(page.getByText("Total Karyawan")).toBeVisible();
 });
 

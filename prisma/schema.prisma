@@ -110,6 +110,7 @@ model KpiSyncRecord {
   batch               String
   nik                 String
   nama                String
+  perusahaan          String   @default("")
   idempotencyKey      String   @unique
   hariKerjaHadir      Int      @default(0)
   hariDinasLuar       Int      @default(0)

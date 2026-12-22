@@ -66,6 +66,7 @@ describe("kpiSyncPayloadSchema (kontrak CakraHR → WA-Pulse)", () => {
     data: [{
       nik: "EMP-0001",
       nama: "Uji",
+      perusahaan: "PT Uji Coba",
       idempotency_key: "EMP-0001|2026-12",
       hari_kerja_hadir: 20,
       hari_dinas_luar: 2,

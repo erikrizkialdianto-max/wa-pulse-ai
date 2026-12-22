@@ -13,6 +13,7 @@ export const kpiSyncPayloadSchema = z.object({
     z.object({
       nik: z.string().min(1).max(64),
       nama: z.string().max(255).default(""),
+      perusahaan: z.string().max(255).default(""),
       idempotency_key: z.string().min(1).max(128),
       hari_kerja_hadir: z.coerce.number().int().min(0).default(0),
       hari_dinas_luar: z.coerce.number().int().min(0).default(0),
