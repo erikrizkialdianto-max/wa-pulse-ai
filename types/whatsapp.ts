@@ -78,6 +78,24 @@ export interface SummaryReport {
   group?: { groupName: string; groupJid: string };
 }
 
+export interface KpiSyncRecordRow {
+  id: string;
+  sourceSystem: string;
+  periode: string;
+  batch: string;
+  nik: string;
+  nama: string;
+  idempotencyKey: string;
+  hariKerjaHadir: number;
+  hariDinasLuar: number;
+  totalMenitTerlambat: number;
+  rataRataKpiHarian: number;
+  skorKpiFinal: number;
+  statusApproval: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StatusResponse {
   ok: boolean;
   kpi: {

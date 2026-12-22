@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, MonitorSmartphone, Sparkles, ScrollText, Webhook, Settings, X } from "lucide-react";
+import { Gauge, LayoutDashboard, MonitorSmartphone, Sparkles, ScrollText, Webhook, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,7 @@ const NAV = [
   { href: "/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/summarizer", label: "AI Summarizer", icon: Sparkles },
   { href: "/logs", label: "Live Logs", icon: ScrollText },
+  { href: "/kpi", label: "KPI CakraHR", icon: Gauge },
   { href: "/webhooks", label: "Webhooks & API", icon: Webhook },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
