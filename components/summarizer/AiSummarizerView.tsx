@@ -220,7 +220,13 @@ export function AiSummarizerView() {
       setSelectedGroupId(group.id);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Rangkuman gagal");
+      const message = e instanceof Error ? e.message : "";
+      if (message.includes("Tidak ada pesan baru")) {
+        setSelectedGroupId(group.id);
+        toast.success("Tidak ada pesan baru — ini laporan terakhir grup ini");
+      } else {
+        toast.error(message || "Rangkuman gagal");
+      }
     } finally {
       setRunningId(null);
     }
@@ -232,40 +238,71 @@ export function AiSummarizerView() {
     await patchGroup(group.id, { targetRecipient: recipientDraft.trim() || null }, { ...group, targetRecipient: recipientDraft.trim() || null });
   };
 
-  /** Review Hasil: analisa baru dari prompt saat ini, tampilkan, belum terkirim. */
-  const reviewHasil = async () => {
-    if (!selectedGroup) return;
-    await savePanel(selectedGroup);
-    await runNow(selectedGroup, false);
-    document.getElementById("hasil-rangkuman")?.scrollIntoView({ behavior: "smooth" });
+  /**
+   * Tahap 1 — pastikan data sudah diekstraksi menjadi laporan grup ini.
+   * Mengembalikan id laporan (baru dari ekstraksi, atau laporan terakhir
+   * bila tidak ada pesan baru), atau null bila grup belum pernah dirangkum.
+   */
+  const ensureAnalyzedReport = async (group: GroupConfig): Promise<string | null> => {
+    try {
+      const data = await apiFetch<{ report: SummaryReport }>("/api/summarizer/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupConfigId: group.id, send: false }),
+      });
+      setSelectedReportId(data.report.id);
+      return data.report.id;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "";
+      if (!message.includes("Tidak ada pesan baru")) throw e;
+      const latest = reports.find((r) => r.groupId === group.id);
+      if (latest) setSelectedReportId(latest.id);
+      return latest?.id ?? null;
+    }
   };
 
-  /** Simpan & Kirim: simpan panel, rangkum pesan baru lalu kirim; tanpa pesan baru kirim ulang laporan terakhir grup ini. */
+  /** Review Hasil: data diekstrak dulu, lalu kesimpulan mengikuti prompt kolom — tampil, belum terkirim. */
+  const reviewHasil = async () => {
+    if (!selectedGroup) return;
+    try {
+      await savePanel(selectedGroup);
+      const reportId = await ensureAnalyzedReport(selectedGroup);
+      if (!reportId) {
+        toast.error("Belum ada data untuk direview. Kirim pesan di grup dulu.");
+        return;
+      }
+      await apiFetch(`/api/reports/${reportId}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: promptDraft.trim() || undefined }),
+      });
+      toast.success("Review selesai — kesimpulan dari prompt Anda tampil di Hasil Rangkuman (belum terkirim)");
+      await load();
+      document.getElementById("hasil-rangkuman")?.scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Review gagal");
+    }
+  };
+
+  /** Simpan & Kirim: simpan panel, ekstrak data, buat kesimpulan dari prompt, lalu kirim ke nomor tujuan (kosong = nomor bot). */
   const simpanDanKirim = async () => {
     if (!selectedGroup) return;
     setSendingPanel(true);
     try {
       await savePanel(selectedGroup);
-      try {
-        const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; destination?: string }>("/api/summarizer/trigger", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ groupConfigId: selectedGroup.id, send: true }),
-        });
-        setSelectedReportId(data.report.id);
-        toast.success(`Rangkuman terkirim ke ${data.destination || "WA"}`);
-      } catch (e) {
-        const message = e instanceof Error ? e.message : "";
-        if (!message.includes("Tidak ada pesan baru")) throw e;
-        const latest = reports.find((r) => r.groupId === selectedGroup.id);
-        if (!latest) {
-          toast.error("Belum ada laporan untuk dikirim. Kirim pesan di grup dulu.");
-          return;
-        }
-        const sent = await apiFetch<{ destination?: string }>(`/api/reports/${latest.id}/resend`, { method: "POST" });
-        setSelectedReportId(latest.id);
-        toast.success(`Laporan terakhir dikirim ke ${sent.destination || "WA"}`);
+      const reportId = await ensureAnalyzedReport(selectedGroup);
+      if (!reportId) {
+        toast.error("Belum ada data untuk dikirim. Kirim pesan di grup dulu.");
+        return;
       }
+      await apiFetch(`/api/reports/${reportId}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: promptDraft.trim() || undefined }),
+      });
+      const sent = await apiFetch<{ destination?: string }>(`/api/reports/${reportId}/resend`, { method: "POST" });
+      setSelectedReportId(reportId);
+      toast.success(`Rangkuman terkirim ke ${sent.destination || "WA"}`);
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal mengirim rangkuman");
@@ -511,6 +548,12 @@ export function AiSummarizerView() {
             )}
           </CardHeader>
           <CardContent className="p-0">
+            {selectedReport?.conclusion && (
+              <div className="px-6 pt-5">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Kesimpulan (prompt Anda)</p>
+                <pre className="whitespace-pre-wrap rounded-lg border border-primary/30 bg-primary/5 p-4 font-mono text-xs leading-relaxed">{selectedReport.conclusion}</pre>
+              </div>
+            )}
             {!selectedReport ? (
               <p className="px-6 py-12 text-center text-sm text-muted-foreground">Belum ada hasil rangkuman. Tekan <strong>Summarize Now</strong> pada grup untuk membuat yang pertama.</p>
             ) : selectedReport.structuredData.length === 0 ? (

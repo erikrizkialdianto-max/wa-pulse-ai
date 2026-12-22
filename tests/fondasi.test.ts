@@ -171,6 +171,35 @@ describe("detectMedia", () => {
   });
 });
 
+describe("parseSummaryArray", () => {
+  it("JSON normal, fence, dan JSON ter-escape dari provider", async () => {
+    const { parseSummaryArray } = await import("@/lib/ai-parse");
+    expect(parseSummaryArray('[{"waktu":"07.55"}]')).toEqual([{ waktu: "07.55" }]);
+    expect(parseSummaryArray('```json\n[{"waktu":"07.55"}]\n```')).toEqual([{ waktu: "07.55" }]);
+    expect(parseSummaryArray('[{\\"waktu\\":\\"07.55\\",\\"penjual\\":\\"A\\"}]')).toEqual([{ waktu: "07.55", penjual: "A" }]);
+    expect(parseSummaryArray("bukan json sama sekali")).toEqual([]);
+    expect(parseSummaryArray("[]")).toEqual([]);
+  });
+});
+
+describe("formatRowsForConclusion + buildReportSendText", () => {
+  it("baris terstruktur diformat untuk bahan kesimpulan", async () => {
+    const { formatRowsForConclusion } = await import("@/lib/ai");
+    const text = formatRowsForConclusion([
+      { waktu: "07.55", penjual: "Andik", item: "Vario 125", spesifikasi: "2020 Singosari", harga: "Rp14,5jt", media: "foto" },
+    ]);
+    expect(text).toContain("Andik");
+    expect(text).toContain("Rp14,5jt");
+    expect(formatRowsForConclusion([])).toContain("tidak ada baris");
+  });
+
+  it("teks kirim memakai kesimpulan bila ada", async () => {
+    const { buildReportSendText } = await import("@/lib/summarizer");
+    expect(buildReportSendText("Grup A", "MD", "Kesimpulan kita")).toContain("Kesimpulan kita");
+    expect(buildReportSendText("Grup A", "MD-ASLI", null)).toBe("MD-ASLI");
+  });
+});
+
 describe("disconnectAlertDue", () => {
   it("alert hanya setelah 5 menit offline dan sekali per episode", async () => {
     const { disconnectAlertDue } = await import("@/lib/disconnect-alert");

@@ -42,6 +42,7 @@ interface ServiceState {
   meId: string | null;
   meLid: string | null;
   groups: InternalGroup[];
+  groupMetaCache: Map<string, { meta: any; at: number }>;
   intentionalStop: boolean;
   starting: boolean;
   lastStartAt: number;
@@ -59,6 +60,7 @@ function state(): ServiceState {
       meId: null,
       meLid: null,
       groups: [],
+      groupMetaCache: new Map(),
       intentionalStop: true,
       starting: false,
       lastStartAt: 0,
@@ -82,11 +84,15 @@ export function getInternalSession(): InternalSessionState {
 async function refreshGroups(sock: any) {
   try {
     const all = await sock.groupFetchAllParticipating();
-    state().groups = Object.values(all).map((g: any) => ({
-      id: g.id as string,
-      name: (g.subject || g.name || "") as string,
-      participants: Object.keys(g.participants ?? {}).length,
-    }));
+    const now = Date.now();
+    state().groups = Object.values(all).map((g: any) => {
+      state().groupMetaCache.set(g.id as string, { meta: g, at: now });
+      return {
+        id: g.id as string,
+        name: (g.subject || g.name || "") as string,
+        participants: Object.keys(g.participants ?? {}).length,
+      };
+    });
   } catch {
     /* grup diisi ulang nanti */
   }
@@ -113,8 +119,12 @@ async function storeMessage(msg: any): Promise<boolean> {
   let aiVisionNote: string | null = null;
   if (detected.type !== "TEXT" && downloadMediaMessage) {
     try {
-      const kind = detected.type.toLowerCase();
-      const buffer: Buffer = await downloadMediaMessage(msg, kind, {}, undefined);
+      // Argumen ke-2 BUKAN jenis media — di Baileys v7 itu format output:
+      // 'buffer' mengumpulkan stream jadi Buffer (jenis media diturunkan
+      // dari isi pesan di dalam fungsi). Nilai lain (mis. 'image')
+      // mengembalikan stream yang selama ini lolos tanpa tersimpan.
+      const silentLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {}, child: () => silentLogger };
+      const buffer: Buffer = await downloadMediaMessage(msg, "buffer", {}, silentLogger);
       if (buffer && buffer.length > 0 && buffer.length <= 20 * 1024 * 1024) {
         const mimeType = detected.mimeType || (detected.type === "IMAGE" ? "image/jpeg" : detected.type === "VIDEO" ? "video/mp4" : detected.type === "AUDIO" ? "audio/ogg" : "application/octet-stream");
         const ext = (mimeType.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
@@ -130,8 +140,9 @@ async function storeMessage(msg: any): Promise<boolean> {
           aiVisionNote = await analyzeMediaWithVision(buffer, mimeType).catch(() => null);
         }
       }
-    } catch {
+    } catch (e) {
       // Media gagal diunduh (mis. kedaluwarsa di server WA) — teksnya tetap disimpan.
+      console.warn(`[baileys-internal] unduh media ${detected.type} gagal:`, e instanceof Error ? e.message : e);
     }
   }
 
@@ -154,9 +165,16 @@ async function storeMessage(msg: any): Promise<boolean> {
 }
 
 async function handleIncoming(sock: any) {
+  // Daftar grup selalu sinkron dengan nomor bot yang login: setiap perubahan
+  // keanggotaan/metadata grup memicu refresh cache grup dari WhatsApp.
+  const refreshGroupsSoon = () => { void refreshGroups(sock); };
+  sock.ev.on("groups.upsert", refreshGroupsSoon);
+  sock.ev.on("groups.update", refreshGroupsSoon);
+  sock.ev.on("group-participants.update", refreshGroupsSoon);
+
   // Paket history-sync dari WhatsApp (datang saat perangkat pertama tertaut
   // atau tersambung ulang): simpan pesan grup terpantau yang ikut di dalamnya.
-  sock.ev.on("history.set", async ({ messages }: { messages: any[] }) => {
+  sock.ev.on("messaging-history.set", async ({ messages }: { messages: any[] }) => {
     for (const msg of messages ?? []) {
       await storeMessage(msg).catch(() => null);
     }
@@ -234,7 +252,7 @@ export async function ensureBaileysStarted(): Promise<void> {
     const mod: any = await import("@whiskeysockets/baileys");
     const makeWASocket = mod.default;
     const { useMultiFileAuthState: createAuthState, DisconnectReason, fetchLatestBaileysVersion } = mod;
-    downloadMediaMessage = mod.downloadMediaMessage ?? null;
+    downloadMediaMessage = mod.downloadMediaMessage ?? mod.default?.downloadMediaMessage ?? null;
 
     s.status = "STARTING";
     const authDir = path.join(process.cwd(), "storage", "baileys-auth", "default");
@@ -250,7 +268,30 @@ export async function ensureBaileysStarted(): Promise<void> {
       version = undefined; // pakai versi bawaan Baileys bila gagal/timeout
     }
 
-    const sock = makeWASocket({ auth: authState, version, printQRInTerminal: false });
+    const sock = makeWASocket({
+      auth: authState,
+      version,
+      printQRInTerminal: false,
+      // Profil Chrome bawaan membatasi riwayat awal yang dikembalikan
+      // WhatsApp; preset macOS Desktop + syncFullHistory memberi riwayat
+      // yang jauh lebih lengkap pada pairing/sync awal (startup lebih lama).
+      browser: mod.Browsers?.macOS?.("Desktop"),
+      // Saat pairing/pertama terhubung, minta WhatsApp mengirim riwayat
+      // (messaging-history.set) dan impor otomatis bundle riwayat grup yang
+      // dibagikan ke akun ini — pesan lama ikut tersimpan bila grup terpantau.
+      syncFullHistory: true,
+      autoImportGroupHistory: true,
+      // Jangan rebut notifikasi HP pemilik: socket tidak menandai online.
+      markOnlineOnConnect: false,
+      // Lewati broadcast/newsletter yang tidak relevan dengan pemantauan grup.
+      shouldIgnoreJid: (jid: string) =>
+        Boolean(mod.isJidBroadcast?.(jid) || mod.isJidNewsletter?.(jid) || mod.default?.isJidBroadcast?.(jid) || mod.default?.isJidNewsletter?.(jid)),
+      // Cache metadata grup 5 menit — menghindari query jaringan tiap pesan grup.
+      cachedGroupMetadata: async (jid: string) => {
+        const cached = s.groupMetaCache.get(jid);
+        return cached && Date.now() - cached.at < 5 * 60_000 ? cached.meta : undefined;
+      },
+    });
     s.sock = sock;
     s.status = "STARTING";
 

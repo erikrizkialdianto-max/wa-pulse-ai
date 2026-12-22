@@ -76,6 +76,7 @@ export interface SummaryReport {
   sentAt: string | null;
   messageCount: number;
   estimatedTokens: number;
+  conclusion: string | null;
   createdAt: string;
   group?: { groupName: string; groupJid: string };
 }

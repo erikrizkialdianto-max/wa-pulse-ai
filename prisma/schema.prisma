@@ -102,6 +102,7 @@ model SummaryReport {
   sentAt          DateTime?
   messageCount    Int         @default(0)
   estimatedTokens Int         @default(0)
+  conclusion      String?     @db.Text
   createdAt       DateTime    @default(now())
 }
 

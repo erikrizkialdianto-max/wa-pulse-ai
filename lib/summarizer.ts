@@ -1,9 +1,16 @@
 import type { SummaryRow } from "@/lib/ai";
-import { summarizeStructured } from "@/lib/ai";
+import { concludeFromRows, summarizeStructured } from "@/lib/ai";
 import { estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
 import { findGroupWithSession, updateGroup } from "@/lib/repositories/groups";
 import { listUnsummarized, markSummarized } from "@/lib/repositories/messages";
-import { createReport, markReportSent } from "@/lib/repositories/reports";
+import { createReport, markReportSent, setReportConclusion } from "@/lib/repositories/reports";
+
+/** Teks yang dikirim ke WA: kesimpulan tahap 2 bila ada, else tabel hasil ekstraksi. */
+export function buildReportSendText(groupName: string, markdownSummary: string, conclusion: string | null | undefined): string {
+  return conclusion?.trim()
+    ? `🛵 *Ringkasan ${groupName}*\n\n${conclusion.trim()}`
+    : markdownSummary;
+}
 import { normalizeRecipient } from "@/lib/phone";
 import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
@@ -48,8 +55,11 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   if (!messages.length) throw new Error("Tidak ada pesan baru yang belum dirangkum pada grup ini.");
 
   const settings = await getSettings();
+  // Tahap 1 — ekstraksi data SELALU memakai prompt master, agar Hasil
+  // Rangkuman berisi data mentah terstruktur yang konsisten. Prompt khusus
+  // grup dipakai di tahap 2 (kesimpulan saat Review/kirim), bukan di sini.
   const systemPrompt =
-    group.customPrompt || settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
+    settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
   const rows = await summarizeStructured({
     messages: mergeConsecutiveMessages(messages),
     systemPrompt,
@@ -82,7 +92,17 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   }
   if (destination) {
     try {
-      await sendViaSession(group.session, destination, markdown);
+      // Pengiriman otomatis terjadwal: bila grup punya prompt khusus,
+      // kirim kesimpulannya; tanpa prompt khusus kirim tabel ekstraksi.
+      let sendText = markdown;
+      if (group.customPrompt) {
+        const conclusion = await concludeFromRows({ rows, prompt: group.customPrompt, groupName: group.groupName }).catch(() => "");
+        if (conclusion.trim()) {
+          await setReportConclusion(report.id, conclusion.trim());
+          sendText = buildReportSendText(group.groupName, markdown, conclusion);
+        }
+      }
+      await sendViaSession(group.session, destination, sendText);
       const sentAt = new Date();
       await markReportSent(report.id, destination, sentAt);
       return { report: { ...report, sentToWa: true, sentAt }, rows, sentToWa: true, destination };

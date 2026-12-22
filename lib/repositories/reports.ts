@@ -6,6 +6,10 @@ export function createReport(data: Prisma.SummaryReportCreateInput) {
   return db.summaryReport.create({ data });
 }
 
+export function setReportConclusion(id: string, conclusion: string) {
+  return db.summaryReport.update({ where: { id }, data: { conclusion } });
+}
+
 export function markReportSent(id: string, destination: string, sentAt: Date) {
   return db.summaryReport.update({
     where: { id },
