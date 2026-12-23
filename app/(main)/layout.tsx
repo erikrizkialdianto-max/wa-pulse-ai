@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { dashboardToken } from "@/lib/auth";
 import { getQrGateState } from "@/lib/qr-gate";
 import { DashboardShell } from "@/components/layout/DashboardShell";
@@ -13,6 +14,9 @@ async function GuardedShell({ children }: { children: React.ReactNode }) {
   const sessionAuthed = token && token === dashboardToken();
 
   if (!sessionAuthed) {
+    // Pemeriksaan gerbang membaca waktu (backoff Baileys) — tunggu request
+    // dulu agar render terjadi per-request, bukan saat prerender shell.
+    await connection();
     // Gerbang utama: QR WhatsApp tertaut = otomatis masuk dashboard.
     const gate = await getQrGateState();
     if (gate.state === "connected") {

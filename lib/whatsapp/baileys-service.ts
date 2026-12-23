@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
+import { db } from "@/lib/db";
 import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
@@ -47,9 +48,21 @@ interface ServiceState {
   starting: boolean;
   lastStartAt: number;
   failCount: number;
+  authClearPromise: Promise<unknown> | null;
 }
 
 const globalForBaileys = globalThis as unknown as { __waPulseBaileys?: ServiceState };
+
+/**
+ * Direktori kredensial Baileys. Default di dalam proyek
+ * (storage/baileys-auth/default); untuk dev lokal arahkan
+ * WA_BAILEYS_AUTH_DIR ke luar root proyek — belasan ribu berkas
+ * sesi yang terus berubah membuat Turbopack thrashing.
+ */
+function baileysAuthDir(): string {
+  const envDir = process.env.WA_BAILEYS_AUTH_DIR;
+  return envDir ? path.resolve(envDir) : path.join(process.cwd(), "storage", "baileys-auth", "default");
+}
 
 function state(): ServiceState {
   if (!globalForBaileys.__waPulseBaileys) {
@@ -65,6 +78,7 @@ function state(): ServiceState {
       starting: false,
       lastStartAt: 0,
       failCount: 0,
+      authClearPromise: null,
     };
   }
   return globalForBaileys.__waPulseBaileys;
@@ -81,11 +95,53 @@ export function getInternalSession(): InternalSessionState {
   };
 }
 
-async function refreshGroups(sock: any) {
+async function clearAuthDir(authDir: string): Promise<void> {
+  const fsp = fs.promises;
+  let names: string[];
+  try {
+    names = await fsp.readdir(authDir);
+  } catch {
+    return;
+  }
+  // Folder auth bisa belasan ribu berkas (kunci Signal per kontak):
+  // hapus async ber-batch agar tidak memblokir respons logout.
+  for (let i = 0; i < names.length; i += 200) {
+    await Promise.all(
+      names.slice(i, i + 200).map((n) => fsp.rm(path.join(authDir, n), { force: true, recursive: true }).catch(() => null)),
+    );
+  }
+}
+
+async function syncSessionAndGroups(sock: any, groups: InternalGroup[]): Promise<void> {
+  // Pairing ulang (nomor baru) memakai ulang sesi BAILEYS pertama —
+  // nomornya diperbarui, tidak dibuat sesi baru. Bila belum ada sama
+  // sekali, buat satu sesi default agar grup bisa tersimpan.
+  const phone = ((sock.user?.id ?? "") as string).split(":")[0].split("@")[0] || null;
+  let session = await findFirstBaileysSession().catch(() => null);
+  if (!session) {
+    session = await db.session.create({
+      data: { name: "Default", engine: "BAILEYS", bridgeSessionId: "default", phoneNumber: phone, status: "WORKING" },
+    });
+  } else {
+    await db.session.update({
+      where: { id: session.id },
+      data: { phoneNumber: phone ?? undefined, status: "WORKING", bridgeSessionId: "default" },
+    }).catch(() => null);
+  }
+  for (const g of groups) {
+    await db.groupConfig.upsert({
+      where: { sessionId_groupJid: { sessionId: session.id, groupJid: g.id } },
+      update: { groupName: g.name || g.id },
+      create: { sessionId: session.id, groupJid: g.id, groupName: g.name || g.id },
+    }).catch(() => null);
+  }
+}
+
+async function refreshGroups(sock: any, syncDb = false) {
   try {
     const all = await sock.groupFetchAllParticipating();
     const now = Date.now();
-    state().groups = Object.values(all).map((g: any) => {
+    const groups = Object.values(all).map((g: any) => {
       state().groupMetaCache.set(g.id as string, { meta: g, at: now });
       return {
         id: g.id as string,
@@ -93,6 +149,12 @@ async function refreshGroups(sock: any) {
         participants: Object.keys(g.participants ?? {}).length,
       };
     });
+    state().groups = groups;
+    if (syncDb) {
+      await syncSessionAndGroups(sock, groups).catch((e) =>
+        console.warn("[baileys-internal] sinkron sesi/grup gagal:", e instanceof Error ? e.message : e),
+      );
+    }
   } catch {
     /* grup diisi ulang nanti */
   }
@@ -259,7 +321,13 @@ export async function ensureBaileysStarted(): Promise<void> {
     downloadMediaMessage = mod.downloadMediaMessage ?? mod.default?.downloadMediaMessage ?? null;
 
     s.status = "STARTING";
-    const authDir = path.join(process.cwd(), "storage", "baileys-auth", "default");
+    // Pembersihan kredensial pasca-logout harus selesai dulu (async di
+    // latar) agar sesi baru tidak tertimpa penghapusan yang berjalan.
+    if (s.authClearPromise) {
+      await s.authClearPromise.catch(() => null);
+      s.authClearPromise = null;
+    }
+    const authDir = baileysAuthDir();
     fs.mkdirSync(authDir, { recursive: true });
     const { state: authState, saveCreds } = await createAuthState(authDir);
     let version: any;
@@ -312,7 +380,7 @@ export async function ensureBaileysStarted(): Promise<void> {
         s.qrDataUrl = null;
         s.meId = sock.user?.id ?? null;
         s.meLid = sock.user?.lid ?? null;
-        void refreshGroups(sock);
+        void refreshGroups(sock, true);
       }
       if (connection === "close") {
         const code = (lastDisconnect?.error as any)?.output?.statusCode;
@@ -338,6 +406,15 @@ export async function ensureBaileysStarted(): Promise<void> {
             console.warn("[baileys-internal] gagal bersih auth:", e instanceof Error ? e.message : e);
           }
           setTimeout(() => { void ensureBaileysStarted(); }, 3000);
+        } else if (code === 408) {
+          // QR refs habis: pola normal tepat setelah pairing sukses
+          // (socket pairing ditutup WA lalu wajib reconnect dengan
+          // kredensial baru). Jangan kena backoff kegagalan — restart
+          // cepat agar dashboard langsung terbuka setelah scan.
+          s.failCount = 0;
+          s.lastStartAt = 0;
+          s.status = "STARTING";
+          setTimeout(() => { void ensureBaileysStarted(); }, 1000);
         } else {
           s.failCount++;
           s.status = "STARTING";
@@ -372,7 +449,24 @@ export async function logoutBaileys() {
   s.meId = null;
   const sock = s.sock;
   s.sock = null;
-  try { await sock?.logout?.(); } catch { /* abaikan */ }
+  try {
+    // Putuskan tautan perangkat di WhatsApp (hilang dari "Perangkat Tertaut").
+    // Timeout 5 dtk agar endpoint logout tidak menggantung bila WA tidak merespons.
+    await Promise.race([
+      sock?.logout?.() ?? Promise.resolve(),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  } catch { /* abaikan */ }
+  // Buang kredensial lama: start berikutnya langsung pairing QR baru,
+  // bukan mencoba sesi yang sudah di-unlink (loop 401 loggedOut).
+  // Async di latar (belasan ribu berkas) — respons logout tidak menunggu;
+  // ensureBaileysStarted menanti promise ini sebelum memakai authDir.
+  try {
+    s.authClearPromise = clearAuthDir(baileysAuthDir()).catch(() => null);
+  } catch { /* abaikan */ }
+  // Restart pairing tidak kena backoff percobaan lama.
+  s.lastStartAt = 0;
+  s.failCount = 0;
 }
 
 export async function getInternalGroups(): Promise<InternalGroup[]> {

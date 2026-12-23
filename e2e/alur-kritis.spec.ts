@@ -17,7 +17,10 @@ async function requireQrConnected(request: APIRequestContext) {
 }
 
 async function gotoViaQrSession(page: Page, path: string) {
-  await page.goto(path);
+  // domcontentloaded (bukan load): navigasi pertama pasca-restart dev
+  // bisa terpotong HMR saat compile; assertion sesudahnya yang menunggu
+  // elemen, bukan event load.
+  await page.goto(path, { waitUntil: "domcontentloaded" });
   await page.waitForLoadState("domcontentloaded");
 }
 
@@ -72,4 +75,28 @@ test("Live Logs memiliki filter per grup", async ({ page, request }) => {
   await gotoViaQrSession(page, "/logs");
   await expect(page.locator('select[aria-label="Filter grup"]')).toBeVisible();
   await expect(page.locator('select[aria-label="Filter grup"] option').first()).toHaveText("Semua Grup");
+});
+
+test("logout dari dashboard bersih tanpa console/page error", async ({ page, request }) => {
+  await requireQrConnected(request);
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+  await gotoViaQrSession(page, "/overview");
+  await expect(page.getByRole("heading", { name: "OVERVIEW" })).toBeVisible();
+  consoleErrors.length = 0;
+  pageErrors.length = 0;
+  await page.getByRole("button", { name: "Profil admin" }).click();
+  await page.getByRole("button", { name: /keluar/i }).click();
+  // Logout dashboard ikut memutus tautan WhatsApp: perangkat tertaut
+  // keluar, gerbang QR tampil di /login (tidak otomatis masuk lagi).
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole("heading", { name: /Hubungkan WhatsApp/i })).toBeVisible();
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole("heading", { name: /Hubungkan WhatsApp/i })).toBeVisible();
+  expect(pageErrors, "pageerror selama logout").toEqual([]);
+  expect(consoleErrors, "console error selama logout").toEqual([]);
 });
