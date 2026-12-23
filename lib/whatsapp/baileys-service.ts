@@ -19,6 +19,7 @@ let downloadMediaMessage: any = null;
  * 085175019595 -> "ErikRizki"), bukan angka LID mentah.
  */
 const contactNameByNumber = new Map<string, string>();
+const lastParticipantHarvestAt = new Map<string, number>();
 function rememberContact(contact: any): void {
   const displayName = (contact?.name || contact?.notify || contact?.verifiedName || "").trim();
   const idJid = String(contact?.id ?? "");
@@ -174,6 +175,21 @@ async function refreshGroups(sock: any, syncDb = false) {
     const now = Date.now();
     const groups = Object.values(all).map((g: any) => {
       state().groupMetaCache.set(g.id as string, { meta: g, at: now });
+      // Panen pasangan nomor<->LID seluruh peserta ke WaContact agar
+      // resolusi pengiriman berikutnya punya kamus persisten (lintas restart).
+      for (const p of Object.values(g.participants ?? {}) as any[]) {
+        // Grup LID: id = LID, phoneNumber = PN. Grup PN: id = PN, phoneNumber opsional.
+        const pnJid = String(p?.phoneNumber ?? (String(p?.id ?? "").endsWith("@s.whatsapp.net") ? p.id : ""));
+        const lidJid = String(p?.lid ?? (String(p?.id ?? "").endsWith("@lid") ? p.id : ""));
+        if (pnJid.endsWith("@s.whatsapp.net")) {
+          void upsertContact({
+            phoneNumber: pnJid,
+            lidNumber: lidJid || null,
+            pushName: null,
+            source: "group",
+          });
+        }
+      }
       return {
         id: g.id as string,
         name: (g.subject || g.name || "") as string,
@@ -181,6 +197,24 @@ async function refreshGroups(sock: any, syncDb = false) {
       };
     });
     state().groups = groups;
+    // Panen pasangan nomor<->LID dari groupMetadata grup terpantau
+    // (fetchAllParticipating tidak membawa phoneNumber per peserta).
+    const monitored = await db.groupConfig
+      .findMany({ select: { groupJid: true } })
+      .catch(() => []);
+    for (const mg of monitored) {
+      const last = lastParticipantHarvestAt.get(mg.groupJid) ?? 0;
+      if (Date.now() - last < 60 * 60_000) continue;
+      lastParticipantHarvestAt.set(mg.groupJid, Date.now());
+      const meta = await sock.groupMetadata(mg.groupJid).catch(() => null);
+      for (const pt of (meta?.participants ?? []) as any[]) {
+        const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
+        const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
+        if (pnJid.endsWith("@s.whatsapp.net")) {
+          void upsertContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
+        }
+      }
+    }
     if (syncDb) {
       await syncSessionIdentity(sock).catch((e) =>
         console.warn("[baileys-internal] sinkron identitas sesi gagal:", e instanceof Error ? e.message : e),
@@ -260,7 +294,18 @@ async function storeMessage(msg: any): Promise<boolean> {
   // (@lid). Nomor yang disimpan adalah nomor HP (PN) bila bisa
   // dipetakan dari LID, dan namanya mengikuti info kontak untuk nomor
   // itu. JID grup tidak pernah dipakai sebagai pengirim.
-  const participantCandidates = [key.participant || "", key.participantAlt || ""];
+  const participantCandidates = [
+    key.participant || "",
+    key.participantAlt || "",
+    (msg as any).participant || "",
+    (msg as any).participantPn || "",
+  ];
+  if (key.fromMe) {
+    const selfAuthor = String((msg as any).originalSelfAuthorUserJidString ?? "");
+    if (selfAuthor) participantCandidates.push(selfAuthor);
+    if (state().meId) participantCandidates.push(state().meId);
+    if (state().meLid) participantCandidates.push(state().meLid);
+  }
   let pnJid = participantCandidates.find((value) => value.endsWith("@s.whatsapp.net")) ?? "";
   const lidJid = participantCandidates.find((value) => value.endsWith("@lid")) ?? "";
   if (!pnJid && lidJid) {
@@ -313,6 +358,15 @@ async function storeMessage(msg: any): Promise<boolean> {
       }
     }
   }
+  // Gerbang anti-data-tanpa-sumber: nama asli ATAU nomor PN wajib ada.
+  // LID polos yang tak terpetakan dan label generik ditolak di sini.
+  const hasVerifiedIdentity =
+    isRealName(senderName) ||
+    (pnJid.endsWith("@s.whatsapp.net") && /^[0-9]{8,}$/.test(senderNumber));
+  if (!hasVerifiedIdentity) {
+    return false;
+  }
+
   // Panen identitas dari pesan live: nama+nomor tersimpan untuk dipakai
   // saat history-sync nanti (bahkan setelah proses restart).
   if (msg.pushName && pnJid && senderNumber) {
