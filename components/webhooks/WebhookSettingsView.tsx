@@ -13,7 +13,51 @@ interface SettingsShape {
   webhookSecret: string;
   webhookEvents: string[];
   hasApiKey: boolean;
+  geminiApiKey?: string;
+  hasGeminiKey?: boolean;
+  geminiModel?: string;
+  aiProvider?: string;
+  openRouterApiKey?: string;
+  hasOpenRouterKey?: boolean;
+  openRouterModel?: string;
+  aiBaseUrl?: string;
 }
+
+interface AiUsageModel {
+  provider: string;
+  model: string;
+  count: number;
+  percent: number;
+  status: "ok" | "warning" | "exhausted";
+}
+interface AiUsageShape {
+  dayKey: string;
+  limit: number;
+  models: AiUsageModel[];
+}
+
+interface AiProviderPreset {
+  id: string;
+  name: string;
+  desc: string;
+  provider?: "gemini" | "openrouter";
+  baseUrl?: string;
+  model?: string;
+  popular?: boolean;
+  unsupported?: boolean;
+}
+
+const AI_PROVIDERS: AiProviderPreset[] = [
+  { id: "gemini", name: "Google AI (Gemini)", desc: "Gemini API — jalur utama", provider: "gemini", baseUrl: "", popular: true },
+  { id: "openrouter", name: "OpenRouter", desc: "Router multi-model — fallback", provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "openrouter/free", popular: true },
+  { id: "openai", name: "OpenAI", desc: "API OpenAI resmi (kompatibel)", provider: "openrouter", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", popular: true },
+  { id: "deepseek", name: "DeepSeek", desc: "API DeepSeek (kompatibel)", provider: "openrouter", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+  { id: "groq", name: "Groq", desc: "API Groq (kompatibel)", provider: "openrouter", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
+  { id: "xai", name: "xAI", desc: "API xAI / Grok (kompatibel)", provider: "openrouter", baseUrl: "https://api.x.ai/v1", model: "grok-4-fast-non-reasoning" },
+  { id: "mistral", name: "Mistral", desc: "API Mistral AI (kompatibel)", provider: "openrouter", baseUrl: "https://api.mistral.ai/v1", model: "mistral-small-latest" },
+  { id: "anthropic", name: "Anthropic Claude", desc: "Belum didukung — format API berbeda", unsupported: true },
+  { id: "ollama", name: "Ollama (lokal)", desc: "Belum didukung", unsupported: true },
+];
 
 const EVENT_OPTIONS = [
   { value: "message", label: "message — pesan masuk" },
@@ -31,6 +75,17 @@ export function WebhookSettingsView() {
   const [saving, setSaving] = useState(false);
   const [plainKey, setPlainKey] = useState<string | null>(null);
   const [regenBusy, setRegenBusy] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [openRouterKeyInput, setOpenRouterKeyInput] = useState("");
+  const [aiProvider, setAiProvider] = useState("gemini");
+  const [geminiModel, setGeminiModel] = useState("");
+  const [openRouterModel, setOpenRouterModel] = useState("");
+  const [savingAi, setSavingAi] = useState(false);
+  const [aiUsage, setAiUsage] = useState<AiUsageShape | null>(null);
+  const [aiBaseUrl, setAiBaseUrl] = useState("");
+  const [selectedProviderId, setSelectedProviderId] = useState("gemini");
+  const [showProviderPicker, setShowProviderPicker] = useState(false);
+  const [providerSearch, setProviderSearch] = useState("");
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, { url: string; groupOnly: boolean }>>({});
 
   const load = async () => {
@@ -40,6 +95,22 @@ export function WebhookSettingsView() {
         apiFetch<{ sessions: SessionPublic[] }>("/api/sessions"),
       ]);
       setSettings(s.settings);
+      setAiProvider(s.settings.aiProvider ?? "gemini");
+      setAiBaseUrl(s.settings.aiBaseUrl ?? "");
+      const derivedPreset =
+        (s.settings.aiProvider ?? "gemini") === "gemini"
+          ? AI_PROVIDERS.find((pr) => pr.id === "gemini")
+          : AI_PROVIDERS.find((pr) => pr.provider === "openrouter" && pr.baseUrl === (s.settings.aiBaseUrl ?? "")) ??
+            AI_PROVIDERS.find((pr) => pr.id === "openrouter");
+      if (derivedPreset) setSelectedProviderId(derivedPreset.id);
+      setGeminiModel(s.settings.geminiModel ?? "");
+      setOpenRouterModel(s.settings.openRouterModel ?? "");
+      try {
+        const u = await apiFetch<AiUsageShape>("/api/settings/ai-usage");
+        setAiUsage(u);
+      } catch {
+        setAiUsage(null);
+      }
       setUrl(s.settings.globalWebhookUrl ?? "");
       setEvents(s.settings.webhookEvents?.length ? s.settings.webhookEvents : ["message"]);
       setSessions(sess.sessions);
@@ -98,6 +169,32 @@ export function WebhookSettingsView() {
       toast.success(`Webhook sesi ${session.name} disimpan`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal menyimpan webhook sesi");
+    }
+  };
+
+  const saveAiKeys = async () => {
+    setSavingAi(true);
+    try {
+      await apiFetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          aiProvider,
+          aiBaseUrl: aiBaseUrl || null,
+          geminiModel: geminiModel.trim() || undefined,
+          openRouterModel: openRouterModel.trim() || undefined,
+          ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
+          ...(openRouterKeyInput.trim() ? { openRouterApiKey: openRouterKeyInput.trim() } : {}),
+        }),
+      });
+      toast.success("AI API key disimpan (terenkripsi)");
+      setGeminiKeyInput("");
+      setOpenRouterKeyInput("");
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan AI API key");
+    } finally {
+      setSavingAi(false);
     }
   };
 
@@ -195,6 +292,162 @@ export function WebhookSettingsView() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader><CardTitle>AI API Key Agent &amp; Kuota</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          {aiUsage && aiUsage.models.length > 0 ? (
+            <div className="space-y-2">
+              {aiUsage.models.map((m) => (
+                <div
+                  key={`${m.provider}-${m.model}`}
+                  className={`rounded-lg border p-3 text-sm ${
+                    m.status === "exhausted"
+                      ? "border-red-500/50 bg-red-500/10 text-red-600 dark:text-red-400"
+                      : m.status === "warning"
+                        ? "border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                        : "border-input bg-muted/40"
+                  }`}
+                >
+                  <p className="font-medium">
+                    Kuota {m.provider} ({m.model}) hari ini (Pacific): {m.count}/{aiUsage.limit} ({m.percent}%)
+                  </p>
+                  <div className="mt-2 h-2 overflow-hidden rounded bg-background/60">
+                    <div
+                      className={`h-full ${m.status === "exhausted" ? "bg-red-500" : m.status === "warning" ? "bg-amber-500" : "bg-emerald-500"}`}
+                      style={{ width: `${Math.min(100, m.percent)}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-xs">
+                    {m.status === "exhausted"
+                      ? "Kuota hari ini HABIS — ganti API key di bawah atau tunggu reset tengah malam Pacific. Sistem otomatis fallback ke OpenRouter."
+                      : m.status === "warning"
+                        ? "Kuota mendekati batas — siapkan API key cadangan bila panggilan AI mulai gagal."
+                        : "Kuota aman untuk hari ini."}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Belum ada pencatatan pemakaian AI hari ini (Pacific). Panggilan berikutnya akan mulai tercatat di sini.
+            </p>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="ai-gemini-key">Gemini API Key</Label>
+            <Input
+              id="ai-gemini-key"
+              type="password"
+              value={geminiKeyInput}
+              onChange={(e) => setGeminiKeyInput(e.target.value)}
+              placeholder={settings?.hasGeminiKey ? `Tersimpan (${settings.geminiApiKey ?? ""}) — isi untuk mengganti` : "Tempel API key Gemini baru di sini"}
+              className="font-mono tabular-nums"
+              autoComplete="off"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ai-openrouter-key">OpenRouter API Key (fallback)</Label>
+            <Input
+              id="ai-openrouter-key"
+              type="password"
+              value={openRouterKeyInput}
+              onChange={(e) => setOpenRouterKeyInput(e.target.value)}
+              placeholder={settings?.hasOpenRouterKey ? `Tersimpan (${settings.openRouterApiKey ?? ""}) — isi untuk mengganti` : "Tempel API key OpenRouter di sini"}
+              className="font-mono tabular-nums"
+              autoComplete="off"
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label>Provider AI</Label>
+              <button
+                type="button"
+                onClick={() => setShowProviderPicker((v) => !v)}
+                className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <span>{AI_PROVIDERS.find((pr) => pr.id === selectedProviderId)?.name ?? "Pilih provider"}</span>
+                <span className="text-xs text-muted-foreground">Default ▾</span>
+              </button>
+              {showProviderPicker && (
+                <div className="space-y-2 rounded-lg border border-input bg-muted/40 p-2">
+                  <Input
+                    value={providerSearch}
+                    onChange={(e) => setProviderSearch(e.target.value)}
+                    placeholder="Search"
+                    autoFocus
+                  />
+                  {(() => {
+                    const q = providerSearch.trim().toLowerCase();
+                    const filtered = AI_PROVIDERS.filter(
+                      (pr) => !q || pr.name.toLowerCase().includes(q) || pr.desc.toLowerCase().includes(q),
+                    );
+                    const renderRow = (pr: AiProviderPreset) => (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        disabled={pr.unsupported}
+                        onClick={() => {
+                          if (!pr.provider) return;
+                          setAiProvider(pr.provider);
+                          setAiBaseUrl(pr.baseUrl ?? "");
+                          if (pr.model) {
+                            if (pr.provider === "gemini") setGeminiModel(pr.model);
+                            else setOpenRouterModel(pr.model);
+                          }
+                          setSelectedProviderId(pr.id);
+                          setShowProviderPicker(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm ${
+                          pr.unsupported
+                            ? "cursor-not-allowed text-muted-foreground/60"
+                            : "hover:bg-background"
+                        } ${selectedProviderId === pr.id ? "bg-background font-medium" : ""}`}
+                      >
+                        <span>
+                          {selectedProviderId === pr.id ? "✓ " : ""}{pr.name}
+                          <span className="block text-xs font-normal text-muted-foreground">{pr.desc}</span>
+                        </span>
+                        {selectedProviderId === pr.id && <span className="text-xs text-muted-foreground">Default</span>}
+                      </button>
+                    );
+                    const popular = filtered.filter((pr) => pr.popular);
+                    const rest = filtered.filter((pr) => !pr.popular);
+                    return (
+                      <>
+                        {popular.length > 0 && (
+                          <>
+                            <p className="px-1 text-xs font-semibold text-muted-foreground">Popular</p>
+                            {popular.map(renderRow)}
+                          </>
+                        )}
+                        {rest.map(renderRow)}
+                        {filtered.length === 0 && (
+                          <p className="px-1 py-2 text-xs text-muted-foreground">Tidak ada provider yang cocok.</p>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-gemini-model">Model Gemini</Label>
+              <Input id="ai-gemini-model" value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)} className="font-mono tabular-nums" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-openrouter-model">Model OpenRouter</Label>
+              <Input id="ai-openrouter-model" value={openRouterModel} onChange={(e) => setOpenRouterModel(e.target.value)} className="font-mono tabular-nums" />
+            </div>
+          </div>
+          <Button onClick={saveAiKeys} disabled={savingAi}>
+            {savingAi ? <Loader2 className="animate-spin" /> : null} Simpan AI API Key
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Key terenkripsi di database dan tidak pernah ditampilkan utuh. Meteran kuota adalah hitungan lokal atas panggilan yang dibuat aplikasi ini (batas reset tengah malam Pacific).
+          </p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader><CardTitle>Webhook Per Sesi</CardTitle></CardHeader>

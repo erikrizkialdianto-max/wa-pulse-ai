@@ -145,6 +145,20 @@ model WaContact {
   @@index([lidNumber])
 }
 
+/// Pencatat kuota harian AI (/aiapp: peringatan sebelum kuota free tier habis).
+/// dayKey memakai tanggal Pacific (batas reset kuota Gemini).
+model AiUsageDaily {
+  id        String   @id @default(cuid())
+  dayKey    String
+  provider  String
+  model     String
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([dayKey, provider, model])
+}
+
 model AiJob {
   id              String    @id @default(cuid())
   kind            String
@@ -197,6 +211,7 @@ model SystemSetting {
   aiProvider            String   @default("openrouter")
   openRouterApiKey      String?  @db.Text
   openRouterModel       String   @default("openrouter/free")
+  aiBaseUrl             String?
   enableVision          Boolean  @default(true)
   r2AccountId           String?
   r2AccessKey           String?
@@ -204,7 +219,7 @@ model SystemSetting {
   r2BucketName          String?
   r2PublicUrl           String?
   mediaRetentionDays    Int      @default(7)
-  messageRetentionDays  Int      @default(30)
+  messageRetentionDays  Int      @default(0)
   defaultSystemPrompt   String   @db.Text
   rateLimitDelayMs      Int      @default(2000)
   delayMinMs            Int      @default(1500)

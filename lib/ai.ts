@@ -3,6 +3,7 @@ import { parseSummaryArray } from "@/lib/ai-parse";
 import { displaySenderName } from "@/lib/message-grouping";
 import { z } from "zod";
 import { getSettings } from "@/lib/settings";
+import { recordAiUsage } from "@/lib/repositories/ai-usage";
 import { AI_CALL_TIMEOUT_MS, withAiTimeout, wrapAsData } from "@/lib/ai-meta";
 
 export interface SummaryRow {
@@ -23,12 +24,21 @@ async function openRouterChat(
   model: string,
   messages: Array<{ role: string; content: unknown }>,
   jsonObject = false,
+  baseUrl?: string,
 ): Promise<string> {
+  // Base URL OpenAI-compatible: preset picker UI (OpenRouter/OpenAI/DeepSeek/
+  // Groq/xAI/Mistral) disimpan di Settings.aiBaseUrl; default OpenRouter.
+  const resolvedBase = (
+    baseUrl ||
+    (await getSettings().catch(() => null))?.aiBaseUrl ||
+    process.env.OPENROUTER_BASE_URL ||
+    "https://openrouter.ai/api/v1"
+  ).replace(/\/$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_CALL_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    res = await fetch(`${resolvedBase}/chat/completions`, {
       method: "POST",
       signal: controller.signal,
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -124,6 +134,7 @@ export async function summarizeStructured(params: {
   if (cfg.geminiApiKey) {
     try {
       const ai = client(cfg.geminiApiKey);
+      void recordAiUsage("gemini", cfg.geminiModel);
       const res = await withAiTimeout(ai.models.generateContent({
         model: cfg.geminiModel,
         contents: `Grup: ${params.groupName}\n\n${params.systemPrompt}\n\n${wrapAsData("percakapan grup", transcript)}`,
@@ -135,8 +146,9 @@ export async function summarizeStructured(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const system = `${params.systemPrompt}\n\nBalas HANYA JSON array valid berisi objek {waktu, penjual, item, spesifikasi, harga, media}. Tanpa teks lain.`;
     const call = (jsonObject: boolean) =>
       openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
@@ -158,6 +170,7 @@ export async function summarizeStructured(params: {
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
+  void recordAiUsage("gemini", cfg.geminiModel);
   const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: `Grup: ${params.groupName}\n\n${params.systemPrompt}\n\nPercakapan:\n${transcript}`,
@@ -203,6 +216,7 @@ export async function summarizeFreeText(params: {
   if (cfg.geminiApiKey) {
     try {
       const ai = client(cfg.geminiApiKey);
+      void recordAiUsage("gemini", cfg.geminiModel);
       const res = await withAiTimeout(ai.models.generateContent({
         model: cfg.geminiModel,
         contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("percakapan grup", transcript)}`,
@@ -214,8 +228,9 @@ export async function summarizeFreeText(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
       { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("percakapan grup", transcript)}` },
@@ -225,6 +240,7 @@ export async function summarizeFreeText(params: {
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
+  void recordAiUsage("gemini", cfg.geminiModel);
   const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("percakapan grup", transcript)}`,
@@ -290,6 +306,7 @@ export async function concludeFromRows(params: {
   if (cfg.geminiApiKey) {
     try {
       const ai = client(cfg.geminiApiKey);
+      void recordAiUsage("gemini", cfg.geminiModel);
       const res = await withAiTimeout(ai.models.generateContent({
         model: cfg.geminiModel,
         contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}`,
@@ -301,8 +318,9 @@ export async function concludeFromRows(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
       { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}` },
@@ -312,6 +330,7 @@ export async function concludeFromRows(params: {
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
+  void recordAiUsage("gemini", cfg.geminiModel);
   const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}`,
@@ -355,6 +374,7 @@ export async function chatWithContext(params: {
   if (cfg.geminiApiKey) {
     try {
       const ai = client(cfg.geminiApiKey);
+      void recordAiUsage("gemini", cfg.geminiModel);
       const res = await withAiTimeout(ai.models.generateContent({
         model: cfg.geminiModel,
         contents: userText ? [{ role: "user", parts: [{ text: userText }] }] : [],
@@ -367,8 +387,9 @@ export async function chatWithContext(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: system },
       ...(userText ? [{ role: "user", content: userText }] : []),
@@ -378,6 +399,7 @@ export async function chatWithContext(params: {
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
+  void recordAiUsage("gemini", cfg.geminiModel);
   const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: userText ? [{ role: "user", parts: [{ text: userText }] }] : [],
@@ -428,6 +450,7 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
     try {
       const gemini = client(cfg.geminiApiKey);
       const model = process.env.GEMINI_VISION_MODEL || cfg.geminiModel;
+      void recordAiUsage("gemini", cfg.geminiModel);
       const res = await withAiTimeout(gemini.models.generateContent({
         model,
         contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString("base64") } }] }],
@@ -439,8 +462,9 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     // Circuit breaker: setelah kegagalan (402/429/503) jangan menghantam
     // API untuk setiap media berikutnya — history sync bisa membawa
     // ratusan media lama dalam sekali jalan.
@@ -527,6 +551,7 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
   }
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
+  void recordAiUsage("gemini", cfg.geminiModel);
   const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString("base64") } }] }],

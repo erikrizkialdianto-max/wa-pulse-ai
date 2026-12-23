@@ -56,9 +56,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const dayRows = dayReports.flatMap(
       (r) => (r.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"],
     );
-    const periodMessages = mergeConsecutiveMessages(
-      await listByPeriod(report.group.sessionId, report.group.groupJid, dayStart, dayEnd),
-    );
+    // Konteks dibatasi 500 pesan TERAKHIR hari itu agar panggilan model
+    // tetap cepat pada hari yang sangat ramai.
+    const rawDayMessages = await listByPeriod(report.group.sessionId, report.group.groupJid, dayStart, dayEnd, {
+      take: 500,
+      latestFirst: true,
+    });
+    const periodMessages = mergeConsecutiveMessages([...rawDayMessages].reverse());
     const conclusion = await concludeFromRows({
       rows: dayRows.length ? dayRows : ((report.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"]),
       prompt: `${prompt}\n\nCakupan data berikut adalah SELURUH hari ini (${dayStart.toISOString()} s/d ${dayEnd.toISOString()}), gabungan semua laporan hari ini — simpulkan dari pagi sampai saat ini, bukan hanya batch terakhir.`,
