@@ -81,12 +81,15 @@ model MessageLog {
   mediaUrl       String?
   aiVisionNote   String?     @db.Text
   contentHash    String?
+  isImportant    Boolean     @default(false)
   isSummarized   Boolean     @default(false)
   timestamp      DateTime
   createdAt      DateTime    @default(now())
 
   @@unique([sessionId, externalId])
   @@index([sessionId, groupJid, timestamp])
+  @@index([groupJid, timestamp])
+  @@index([groupJid, isImportant, timestamp(sort: Desc)])
   @@index([isSummarized])
 }
 

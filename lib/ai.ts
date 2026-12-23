@@ -120,6 +120,21 @@ export async function summarizeStructured(params: {
     })
     .join("\n\n");
 
+  // Gemini didahulukan bila key tersedia (jauh lebih cepat dari router gratis).
+  if (cfg.geminiApiKey) {
+    try {
+      const ai = client(cfg.geminiApiKey);
+      const res = await withAiTimeout(ai.models.generateContent({
+        model: cfg.geminiModel,
+        contents: `Grup: ${params.groupName}\n\n${params.systemPrompt}\n\n${wrapAsData("percakapan grup", transcript)}`,
+        config: { responseMimeType: "application/json", responseSchema: SUMMARY_SCHEMA },
+      }));
+      return validateSummaryRows(parseSummaryArray(res.text ?? "[]"));
+    } catch {
+      // jatuh ke jalur provider di bawah
+    }
+  }
+
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const system = `${params.systemPrompt}\n\nBalas HANYA JSON array valid berisi objek {waktu, penjual, item, spesifikasi, harga, media}. Tanpa teks lain.`;
@@ -184,6 +199,20 @@ export async function summarizeFreeText(params: {
     .join("\n\n");
 
   const instruction = `${params.systemPrompt}\n\nTulis ringkasan dalam Bahasa Indonesia mengikuti instruksi prompt di atas. Langsung ke isi, tanpa pendahuluan.`;
+
+  if (cfg.geminiApiKey) {
+    try {
+      const ai = client(cfg.geminiApiKey);
+      const res = await withAiTimeout(ai.models.generateContent({
+        model: cfg.geminiModel,
+        contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("percakapan grup", transcript)}`,
+      }));
+      const text = (res.text ?? "").trim();
+      if (text) return text;
+    } catch {
+      // jatuh ke jalur provider di bawah
+    }
+  }
 
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
@@ -258,6 +287,20 @@ export async function concludeFromRows(params: {
   const instruction = `${params.prompt}\n\nTulis kesimpulan dalam Bahasa Indonesia berdasarkan HANYA data berikut (baris terstruktur dan pesan percakapan sumbernya). Bila data tidak memuat jawaban, nyatakan terus terang. Langsung ke isi, tanpa pendahuluan.`;
   const context = buildConclusionContext(params.rows, params.contextMessages ?? [], params.groupName);
 
+  if (cfg.geminiApiKey) {
+    try {
+      const ai = client(cfg.geminiApiKey);
+      const res = await withAiTimeout(ai.models.generateContent({
+        model: cfg.geminiModel,
+        contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}`,
+      }));
+      const text = (res.text ?? "").trim();
+      if (text) return text;
+    } catch {
+      // jatuh ke jalur provider di bawah
+    }
+  }
+
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
@@ -308,6 +351,21 @@ export async function chatWithContext(params: {
     .map((h) => h.content)
     .join("\n\n")
     .trim();
+
+  if (cfg.geminiApiKey) {
+    try {
+      const ai = client(cfg.geminiApiKey);
+      const res = await withAiTimeout(ai.models.generateContent({
+        model: cfg.geminiModel,
+        contents: userText ? [{ role: "user", parts: [{ text: userText }] }] : [],
+        config: { systemInstruction: system },
+      }));
+      const text = (res.text ?? "").trim();
+      if (text) return text;
+    } catch {
+      // jatuh ke jalur provider di bawah
+    }
+  }
 
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
