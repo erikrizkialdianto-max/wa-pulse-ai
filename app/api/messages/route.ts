@@ -17,7 +17,8 @@ export async function GET(req: Request) {
   const where: Record<string, unknown> = {};
   if (sessionId) where.sessionId = sessionId;
   if (groupJid) where.groupJid = groupJid;
-  if (type) where.messageType = type;
+  if (type === "MEDIA") where.messageType = { not: "TEXT" };
+  else if (type) where.messageType = type;
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     const start = new Date(`${date}T00:00:00+07:00`);
     where.timestamp = { gte: start, lt: new Date(start.getTime() + 86400000) };

@@ -75,6 +75,12 @@ test("Live Logs memiliki filter per grup", async ({ page, request }) => {
   await gotoViaQrSession(page, "/logs");
   await expect(page.locator('select[aria-label="Filter grup"]')).toBeVisible();
   await expect(page.locator('select[aria-label="Filter grup"] option').first()).toHaveText("Semua Grup");
+  await page.getByRole("button", { name: "Video", exact: true }).click();
+  await expect(page.locator("span:text-is(\"VIDEO\")").first()).toBeVisible();
+  await expect(page.locator("video").first()).toBeVisible();
+  await page.getByRole("button", { name: "Audio", exact: true }).click();
+  await expect(page.locator("span:text-is(\"AUDIO\")").first()).toBeVisible();
+  await expect(page.locator("audio").first()).toBeVisible();
 });
 
 test("logout dari dashboard bersih tanpa console/page error", async ({ page, request }) => {

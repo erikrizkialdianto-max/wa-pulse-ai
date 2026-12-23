@@ -112,27 +112,24 @@ async function clearAuthDir(authDir: string): Promise<void> {
   }
 }
 
-async function syncSessionAndGroups(sock: any, groups: InternalGroup[]): Promise<void> {
+async function syncSessionIdentity(sock: any): Promise<void> {
   // Pairing ulang (nomor baru) memakai ulang sesi BAILEYS pertama —
   // nomornya diperbarui, tidak dibuat sesi baru. Bila belum ada sama
-  // sekali, buat satu sesi default agar grup bisa tersimpan.
+  // sekali, buat satu sesi default agar grup bisa diaktifkan pengguna.
+  // Grup TIDAK dibuatkan GroupConfig otomatis di sini: daftar grup
+  // hanya ditemukan (in-memory), konfigurasi dibuat hanya saat
+  // pengguna menekan "Aktifkan & Pantau" — supaya pesan semua grup
+  // tidak langsung tersimpan/dianalisis AI (token cepat habis).
   const phone = ((sock.user?.id ?? "") as string).split(":")[0].split("@")[0] || null;
-  let session = await findFirstBaileysSession().catch(() => null);
+  const session = await findFirstBaileysSession().catch(() => null);
   if (!session) {
-    session = await db.session.create({
+    await db.session.create({
       data: { name: "Default", engine: "BAILEYS", bridgeSessionId: "default", phoneNumber: phone, status: "WORKING" },
-    });
+    }).catch(() => null);
   } else {
     await db.session.update({
       where: { id: session.id },
       data: { phoneNumber: phone ?? undefined, status: "WORKING", bridgeSessionId: "default" },
-    }).catch(() => null);
-  }
-  for (const g of groups) {
-    await db.groupConfig.upsert({
-      where: { sessionId_groupJid: { sessionId: session.id, groupJid: g.id } },
-      update: { groupName: g.name || g.id },
-      create: { sessionId: session.id, groupJid: g.id, groupName: g.name || g.id },
     }).catch(() => null);
   }
 }
@@ -151,8 +148,8 @@ async function refreshGroups(sock: any, syncDb = false) {
     });
     state().groups = groups;
     if (syncDb) {
-      await syncSessionAndGroups(sock, groups).catch((e) =>
-        console.warn("[baileys-internal] sinkron sesi/grup gagal:", e instanceof Error ? e.message : e),
+      await syncSessionIdentity(sock).catch((e) =>
+        console.warn("[baileys-internal] sinkron identitas sesi gagal:", e instanceof Error ? e.message : e),
       );
     }
   } catch {
