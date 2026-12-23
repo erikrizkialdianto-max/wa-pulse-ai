@@ -1,3 +1,4 @@
+import { sha256Hex } from "@/lib/ai-meta";
 import { db } from "@/lib/db";
 
 /** Repository pesan (MessageLog). */
@@ -51,7 +52,7 @@ export function deleteSummarizedOlderThan(cutoff: Date) {
   });
 }
 
-export function storeMessage(data: {
+export async function storeMessage(data: {
   sessionId: string;
   groupConfigId: string;
   groupJid: string;
@@ -64,9 +65,77 @@ export function storeMessage(data: {
   aiVisionNote?: string | null;
   timestamp: Date;
 }) {
+  // Re-delivery/fetch ulang membawa identitas pengirim yang lebih baik
+  // (participantAlt/pushName) untuk baris lama yang pengirimnya masih
+  // berupa JID grup — koreksi kolom pengirimnya, isi lain tidak diubah.
+  const isGroupJidSender = (value: string): boolean => /^\d+-\d+$/.test(value.trim());
+  const isNumericSender = (value: string | null | undefined): boolean => /^\d+$/.test((value ?? "").trim());
+  if (data.externalId) {
+    const existing = await db.messageLog
+      .findUnique({
+        where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
+        select: { id: true, senderName: true, senderNumber: true },
+      })
+      .catch(() => null);
+    if (
+      existing &&
+      (isGroupJidSender(existing.senderName ?? "") || isNumericSender(existing.senderName)) &&
+      !isGroupJidSender(data.senderName) &&
+      (data.senderName !== existing.senderName || data.senderNumber !== existing.senderNumber)
+    ) {
+      await db.messageLog
+        .update({
+          where: { id: existing.id },
+          data: { senderName: data.senderName, senderNumber: data.senderNumber },
+        })
+        .catch(() => null);
+    }
+  }
+
   return db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
-    create: data,
+    create: { ...data, contentHash: sha256Hex(data.content) },
     update: {},
+  });
+}
+
+/**
+ * Agregat terhitung dari database untuk konteks chatbot (/aiapp):
+ * angka-angka ini dihitung query, bukan oleh model.
+ */
+export async function getChatAggregates(groupJid?: string) {
+  const where = groupJid ? { groupJid } : {};
+  const [totalMessages, topSenderGroups, reportCount] = await Promise.all([
+    db.messageLog.count({ where }),
+    db.messageLog.groupBy({
+      by: ["senderName"],
+      where,
+      _count: { _all: true },
+      orderBy: { _count: { senderName: "desc" } },
+      take: 5,
+    }),
+    db.summaryReport.count({ where: groupJid ? { group: { groupJid } } : {} }),
+  ]);
+  return {
+    totalMessages,
+    totalReports: reportCount,
+    topSenders: topSenderGroups.map((g) => ({ name: g.senderName, count: g._count._all })),
+  };
+}
+
+/** Cari pesan yang cocok kata kunci (isi/catatan vision) untuk konteks chatbot. */
+export function searchMessagesByTerms(terms: string[], groupJid?: string, take = 30) {
+  if (!terms.length) return Promise.resolve([]);
+  return db.messageLog.findMany({
+    where: {
+      ...(groupJid ? { groupJid } : {}),
+      OR: terms.flatMap((term) => [
+        { content: { contains: term, mode: "insensitive" } },
+        { aiVisionNote: { contains: term, mode: "insensitive" } },
+      ]),
+    },
+    orderBy: { timestamp: "desc" },
+    take,
+    include: { groupConfig: { select: { groupName: true } } },
   });
 }

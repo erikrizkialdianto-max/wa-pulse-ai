@@ -80,6 +80,7 @@ model MessageLog {
   content        String      @db.Text
   mediaUrl       String?
   aiVisionNote   String?     @db.Text
+  contentHash    String?
   isSummarized   Boolean     @default(false)
   timestamp      DateTime
   createdAt      DateTime    @default(now())
@@ -103,7 +104,51 @@ model SummaryReport {
   messageCount    Int         @default(0)
   estimatedTokens Int         @default(0)
   conclusion      String?     @db.Text
+  // Provenans AI (fase /aiapp A3): model/prompt/sumber yang menghasilkan laporan ini,
+  // dan status kesegarannya (pending/sukses/gagal/basi).
+  model         String?
+  provider      String?
+  promptHash    String?
+  promptVersion String?
+  sourceHash    String?
+  sourceMessageIds String[]  @default([])
+  aiStatus      String      @default("sukses")
+  staleAt       DateTime?
+  processedAt   DateTime?
+  errorCode     String?
+  schemaVersion Int         @default(1)
+  conclusionModel      String?
+  conclusionPromptHash String?
+  conclusionAt         DateTime?
   createdAt       DateTime    @default(now())
+
+  @@index([aiStatus])
+}
+
+/// Job AI yang idempoten (ringkasan/kesimpulan): status, percobaan ulang,
+/// dan provenans tiap pemrosesan. Hasil gagal tidak menghapus pesan sumber.
+model AiJob {
+  id              String    @id @default(cuid())
+  kind            String
+  groupId         String?
+  reportId        String?
+  status          String    @default("pending")
+  idempotencyKey  String    @unique
+  attempt         Int       @default(0)
+  maxAttempts     Int       @default(3)
+  nextRetryAt     DateTime?
+  model           String?
+  provider        String?
+  promptHash      String?
+  sourceHash      String?
+  errorCode       String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, kind])
+  @@index([groupId])
 }
 
 model KpiSyncRecord {

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { cronMatches } from "@/lib/cron";
+import { AI_SCHEMA_VERSION, computePromptHash } from "@/lib/ai-meta";
 import { deleteSummarizedOlderThan } from "@/lib/repositories/messages";
+import { markReportsStaleForRetention, markStaleReports } from "@/lib/repositories/reports";
 import { getSettings } from "@/lib/settings";
 import { summarizeGroup } from "@/lib/summarizer";
 
@@ -38,11 +40,27 @@ export async function POST(req: Request) {
     }
   }
 
+  // Segarkan tanda basi laporan terhadap konfigurasi AI terkini,
+  // lalu retensi: laporan yang sumbernya terhapus ditandai basi dulu.
+  const currentSettings = await getSettings().catch(() => null);
+  if (currentSettings) {
+    const currentModel =
+      currentSettings.aiProvider === "openrouter"
+        ? currentSettings.openRouterModel
+        : currentSettings.geminiModel;
+    await markStaleReports({
+      promptHash: computePromptHash(currentSettings.defaultSystemPrompt || ""),
+      model: currentModel,
+      schemaVersion: AI_SCHEMA_VERSION,
+    }).catch(() => null);
+  }
+
   // Retensi log pesan mentah (0 = tidak pernah dibersihkan).
   let retentionDeleted = 0;
-  const retentionDays = (await getSettings()).messageRetentionDays;
+  const retentionDays = currentSettings?.messageRetentionDays ?? 0;
   if (retentionDays > 0) {
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    await markReportsStaleForRetention(cutoff).catch(() => null);
     retentionDeleted = (await deleteSummarizedOlderThan(cutoff)).count;
   }
 

@@ -10,6 +10,49 @@ export function setReportConclusion(id: string, conclusion: string) {
   return db.summaryReport.update({ where: { id }, data: { conclusion } });
 }
 
+export function setReportConclusionMeta(
+  id: string,
+  conclusion: string,
+  meta: { model?: string | null; promptHash?: string | null },
+) {
+  return db.summaryReport.update({
+    where: { id },
+    data: {
+      conclusion,
+      conclusionModel: meta.model ?? null,
+      conclusionPromptHash: meta.promptHash ?? null,
+      conclusionAt: new Date(),
+    },
+  });
+}
+
+/**
+ * Tandai laporan lama sebagai basi bila provenansnya tidak lagi sama
+ * dengan konfigurasi AI terkini (model/prompt berubah atau dibuat
+ * sebelum penomoran skema). Laporan basi tetap terbaca sebagai basi.
+ */
+export function markStaleReports(params: { promptHash: string; model: string; schemaVersion: number }) {
+  return db.summaryReport.updateMany({
+    where: {
+      aiStatus: "sukses",
+      OR: [
+        { schemaVersion: { lt: params.schemaVersion } },
+        { promptHash: { not: params.promptHash } },
+        { model: { not: params.model } },
+      ],
+    },
+    data: { aiStatus: "basi", staleAt: new Date() },
+  });
+}
+
+/** Tandai laporan yang sumber pesannya akan dihapus retensi sebagai basi. */
+export function markReportsStaleForRetention(cutoff: Date) {
+  return db.summaryReport.updateMany({
+    where: { aiStatus: "sukses", periodEnd: { lte: cutoff } },
+    data: { aiStatus: "basi", staleAt: new Date() },
+  });
+}
+
 export function markReportSent(id: string, destination: string, sentAt: Date) {
   return db.summaryReport.update({
     where: { id },

@@ -25,5 +25,16 @@ export function parseSummaryArray(text: string): unknown[] {
       // coba kandidat normalisasi berikutnya
     }
   }
+  try {
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      for (const key of ["rows", "data", "items", "results", "summary"]) {
+        if (Array.isArray(record[key])) return record[key] as unknown[];
+      }
+    }
+  } catch {
+    // bukan JSON objek utuh — lanjutkan fallback kosong
+  }
   return [];
 }

@@ -13,6 +13,29 @@ import { storeMedia } from "@/lib/storage";
 let downloadMediaMessage: any = null;
 
 /**
+ * Cache nama kontak dari event contacts Baileys, dikunci nomor HP dan
+ * LID pengirim: nama info WhatsApp mengikuti nomornya (mis. nomor
+ * 085175019595 -> "ErikRizki"), bukan angka LID mentah.
+ */
+const contactNameByNumber = new Map<string, string>();
+function rememberContact(contact: any): void {
+  const displayName = (contact?.name || contact?.notify || contact?.verifiedName || "").trim();
+  if (!displayName) return;
+  for (const jid of [contact?.id, contact?.lid]) {
+    const digits = String(jid ?? "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
+    if (digits) contactNameByNumber.set(digits, displayName);
+  }
+}
+function contactNameFor(digitsValue: string): string {
+  return contactNameByNumber.get(digitsValue) ?? "";
+}
+
+/** Nama info kontak untuk nomor/LID tertentu (untuk backfill & tampilan). */
+export function getContactNameByNumber(digitsValue: string): string {
+  return contactNameFor(digitsValue);
+}
+
+/**
  * Layanan Baileys INTERNAL WA-Pulse (tanpa proses/proyek terpisah di port 3100).
  *
  * - QR pairing digenerate di sini; siapa yang memindai QR dan terhubung,
@@ -210,14 +233,38 @@ async function storeMessage(msg: any): Promise<boolean> {
   }
 
   const finalContent = content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
-  const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
+  // Resolusi pengirim: participant bisa PN (@s.whatsapp.net) atau LID
+  // (@lid). Nomor yang disimpan adalah nomor HP (PN) bila bisa
+  // dipetakan dari LID, dan namanya mengikuti info kontak untuk nomor
+  // itu. JID grup tidak pernah dipakai sebagai pengirim.
+  const participantCandidates = [key.participant || "", key.participantAlt || ""];
+  let pnJid = participantCandidates.find((value) => value.endsWith("@s.whatsapp.net")) ?? "";
+  const lidJid = participantCandidates.find((value) => value.endsWith("@lid")) ?? "";
+  if (!pnJid && lidJid) {
+    const mapped = await state().sock?.signalRepository?.lidMapping
+      ?.getPNForLID(lidJid)
+      .catch(() => null);
+    if (mapped) pnJid = String(mapped);
+  }
+  const digitsOf = (value: string): string => value.split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
+  const senderNumber =
+    digitsOf(pnJid) ||
+    digitsOf(lidJid) ||
+    digitsOf(participantCandidates[0]) ||
+    (jid.endsWith("@g.us") ? "" : digitsOf(jid));
+  const senderName =
+    msg.pushName ||
+    contactNameFor(senderNumber) ||
+    contactNameFor(digitsOf(lidJid)) ||
+    senderNumber ||
+    "Anggota grup";
   await storeMessageRecord({
     sessionId: session.id,
     groupConfigId: group.id,
     groupJid: jid,
     externalId: msg.key.id,
     senderNumber,
-    senderName: msg.pushName || senderNumber,
+    senderName,
     messageType: detected.type,
     content: finalContent,
     mediaUrl,
@@ -234,6 +281,12 @@ async function handleIncoming(sock: any) {
   sock.ev.on("groups.upsert", refreshGroupsSoon);
   sock.ev.on("groups.update", refreshGroupsSoon);
   sock.ev.on("group-participants.update", refreshGroupsSoon);
+  sock.ev.on("contacts.upsert", (contacts: any[]) => {
+    for (const contact of contacts ?? []) rememberContact(contact);
+  });
+  sock.ev.on("contacts.update", (contacts: any[]) => {
+    for (const contact of contacts ?? []) rememberContact(contact);
+  });
 
   // Paket history-sync dari WhatsApp (datang saat perangkat pertama tertaut
   // atau tersambung ulang): simpan pesan grup terpantau yang ikut di dalamnya.
@@ -291,6 +344,69 @@ export async function syncGroupHistory(jid: string, count = 100): Promise<number
     }
   } catch (e) {
     console.warn(`[baileys-internal] sync riwayat ${jid} gagal:`, e instanceof Error ? e.message : e);
+  }
+  return requested;
+}
+
+/**
+ * Backfill pengirim pesan lama: minta ulang rentang riwayat sebelum
+ * pesan tersimpan terbaru, lalu biarkan handler upsert/history yang
+ * sudah ada menyimpan ulang — baris dengan pengirim placeholder JID
+ * grup dikoreksi oleh storeMessageRecord. Jalankan hanya saat tidak
+ * ada proses server lain yang memegang soket yang sama.
+ */
+export async function backfillGroupSenders(jid: string, count = 500): Promise<number> {
+  await ensureBaileysStarted();
+  const s = state();
+  for (let i = 0; i < 30 && s.status !== "WORKING"; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  if (!s.sock || s.status !== "WORKING") return 0;
+  const session = await findFirstBaileysSession().catch(() => null);
+  if (!session) return 0;
+  const newest = await db.messageLog.findFirst({
+    where: { sessionId: session.id, groupJid: jid, externalId: { not: null } },
+    orderBy: { timestamp: "desc" },
+  });
+  if (!newest?.externalId) return 0;
+  const digits = (v: string) => v.replace(/[^0-9]/g, "");
+  const isFromMe = (senderNumber: string | null | undefined): boolean => {
+    const senderDigits = digits(senderNumber ?? "");
+    return Boolean(
+      senderDigits &&
+        [s.meId, s.meLid].some((own) => own && digits(own.split("@")[0].split(":")[0]) === senderDigits),
+    );
+  };
+
+  // Mundur bertahap: putaran pertama dari pesan terbaru, putaran
+  // berikutnya dari pesan ke-`count` sebelum jangkar sebelumnya,
+  // sampai awal riwayat tersimpan tercapai (maks 6 putaran).
+  let anchor: { externalId: string; timestamp: Date; senderNumber: string | null } = {
+    externalId: newest.externalId,
+    timestamp: newest.timestamp,
+    senderNumber: newest.senderNumber,
+  };
+  let requested = 0;
+  for (let round = 0; round < 6; round++) {
+    await s.sock.fetchMessageHistory(
+      count,
+      { remoteJid: jid, fromMe: isFromMe(anchor.senderNumber), id: anchor.externalId },
+      anchor.timestamp.getTime(),
+    );
+    requested += count;
+    await new Promise((r) => setTimeout(r, 30000));
+    const next = await db.messageLog.findFirst({
+      where: {
+        sessionId: session.id,
+        groupJid: jid,
+        externalId: { not: null },
+        timestamp: { lt: anchor.timestamp },
+      },
+      orderBy: { timestamp: "desc" },
+      skip: Math.max(0, count - 1),
+    });
+    if (!next?.externalId) break;
+    anchor = { externalId: next.externalId, timestamp: next.timestamp, senderNumber: next.senderNumber };
   }
   return requested;
 }

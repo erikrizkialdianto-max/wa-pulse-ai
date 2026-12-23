@@ -444,7 +444,6 @@ export function AiSummarizerView() {
                   >
                     <td className="px-4 py-3">
                       <p className="font-medium">{g.groupName}</p>
-                      <p className="font-mono text-xs tabular-nums text-muted-foreground">{g.groupJid}</p>
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">{g.session?.name ?? "—"}</td>
                     <td className="px-4 py-3">

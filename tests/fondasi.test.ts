@@ -35,6 +35,45 @@ describe("rowsToMarkdown", () => {
     expect(md).toContain("Rp14,5jt");
   });
 
+  it("memetakan hasil ke kelompok kecil per penjual, sumbernya terikat per kelompok", () => {
+    const md = rowsToMarkdown(
+      [
+        { waktu: "15.21", penjual: "Andik Warung", item: "Vario 125", spesifikasi: "2020, Singosari", harga: "Rp14,5jt", media: "-" },
+        { waktu: "15.30", penjual: "Budi Jaya Motor", item: "Mio M3", spesifikasi: "2015, lengkap hidup", harga: "Rp8,5jt", media: "-" },
+        { waktu: "15.40", penjual: "Andik Warung", item: "Beat 2019", spesifikasi: "mesin halus", harga: "Rp9jt", media: "-" },
+      ],
+      "Jualbeli",
+      [
+        { timestamp: new Date("2026-12-21T08:21:00Z"), senderName: "Andik Warung", senderNumber: "6285733355811", content: "Vario 125 2020 harga 14,5jt" },
+        { timestamp: new Date("2026-12-21T08:30:00Z"), senderName: "Budi Jaya Motor", senderNumber: "6281200000002", content: "Mio M3 2015 lengkap hidup 8,5jt" },
+      ],
+    );
+    // baris-baris Andik tergabung dalam satu kelompok, sesudah Budi
+    const andikAt = md.indexOf("Kelompok 1 — Andik Warung");
+    const budiAt = md.indexOf("Kelompok 2 — Budi Jaya Motor");
+    expect(andikAt).toBeGreaterThanOrEqual(0);
+    expect(budiAt).toBeGreaterThan(andikAt);
+    const andikSection = md.slice(andikAt, budiAt);
+    expect(andikSection).toContain("Vario 125");
+    expect(andikSection).toContain("Beat 2019");
+    expect(andikSection).toContain("Sumber (1 pesan):");
+    expect(andikSection).toContain("Vario 125 2020 harga 14,5jt");
+    expect(md.slice(budiAt)).toContain("Mio M3 2015 lengkap hidup 8,5jt");
+  });
+
+  it("kosong: pesan sumber dikelompokkan per pengirim", () => {
+    const md = rowsToMarkdown([], "Jualbeli", [
+      { timestamp: new Date("2026-12-21T08:21:53Z"), senderName: "Erikrizki", content: "lokasi pakisaji" },
+      { timestamp: new Date("2026-12-21T08:22:53Z"), senderName: "Andik Warung", content: "beatnya sudah laku" },
+      { timestamp: new Date("2026-12-21T08:23:53Z"), senderName: "Erikrizki", content: "siap, terima kasih" },
+    ]);
+    expect(md).toContain("Kelompok 1 — Erikrizki");
+    expect(md).toContain("Kelompok 2 — Andik Warung");
+    // kedua pesan Erikrizi tergabung di kelompoknya sebelum kelompok Andik
+    expect(md.indexOf("lokasi pakisaji")).toBeLessThan(md.indexOf("siap, terima kasih"));
+    expect(md.indexOf("siap, terima kasih")).toBeLessThan(md.indexOf("beatnya sudah laku"));
+  });
+
   it("kosong: tampilkan isi pesan apa adanya, bukan tabel hampa", () => {
     const md = rowsToMarkdown([], "Jualbeli", [
       { timestamp: new Date("2026-12-21T08:21:53Z"), senderName: "Erikrizki", content: "lokasi" },
