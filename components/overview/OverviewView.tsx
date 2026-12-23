@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/utils";
+import { GroupDigestCards } from "@/components/dashboard/GroupDigestCards";
 
 function SkeletonCard() {
   return (
@@ -67,6 +68,8 @@ export function OverviewView() {
         <h1 className="font-display text-2xl font-extrabold uppercase tracking-wide">Overview</h1>
         <p className="mt-1 text-sm text-muted-foreground">Ringkasan operasional gateway WhatsApp dan AI summarizer — data langsung dari database.</p>
       </div>
+
+      <GroupDigestCards />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {loading && !data

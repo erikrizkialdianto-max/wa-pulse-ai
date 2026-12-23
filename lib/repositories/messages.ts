@@ -52,6 +52,11 @@ export function deleteSummarizedOlderThan(cutoff: Date) {
   });
 }
 
+/** Tandai pesan penting untuk feed dashboard: indikasi jual-beli/harga/kontak. */
+export function detectImportantMessage(content: string): boolean {
+  return /(dijual|harga|nego|juta|\brp\s?\d|\bjt\b|telp|hubungi|wa\s?0\d|08\d{8,})/i.test(content);
+}
+
 export async function storeMessage(data: {
   sessionId: string;
   groupConfigId: string;
@@ -94,7 +99,7 @@ export async function storeMessage(data: {
 
   return db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
-    create: { ...data, contentHash: sha256Hex(data.content) },
+    create: { ...data, contentHash: sha256Hex(data.content), isImportant: detectImportantMessage(data.content) },
     update: {},
   });
 }
