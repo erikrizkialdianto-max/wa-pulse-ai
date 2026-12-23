@@ -33,10 +33,14 @@ const nextConfig: NextConfig = {
             // bawaan Next.js; nonce per-request adalah peningkatan berikutnya.
             // Direktif lain (frame-ancestors, base-uri, form-action, object-src,
             // default-src 'self') sudah ketat dan tidak bergantung nonce.
+            // 'unsafe-eval' hanya di development: React/Turbopack membutuhkannya
+            // untuk debugging (console error eval() di overlay); produksi tidak.
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline'",
+              process.env.NODE_ENV === "development"
+                ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+                : "script-src 'self' 'unsafe-inline'",
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
               "font-src 'self' data:",
