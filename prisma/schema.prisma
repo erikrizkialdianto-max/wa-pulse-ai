@@ -130,6 +130,21 @@ model SummaryReport {
 
 /// Job AI yang idempoten (ringkasan/kesimpulan): status, percobaan ulang,
 /// dan provenans tiap pemrosesan. Hasil gagal tidak menghapus pesan sumber.
+/// Cache identitas kontak lokal (/aiapp): pasangan nomor HP <-> LID + nama
+/// dari pesan live, event contacts Baileys, dan metadata grup. Persisten
+/// lintas restart agar fallback history-sync bisa memakai nama/nomor asli.
+model WaContact {
+  id          String   @id @default(cuid())
+  phoneNumber String   @unique
+  lidNumber   String?
+  pushName    String   @default("")
+  source      String   @default("live")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([lidNumber])
+}
+
 model AiJob {
   id              String    @id @default(cuid())
   kind            String

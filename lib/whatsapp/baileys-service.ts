@@ -3,6 +3,7 @@ import path from "node:path";
 import QRCode from "qrcode";
 import { db } from "@/lib/db";
 import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
+import { findContactName, findContactPair, upsertContact } from "@/lib/repositories/contacts";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
 import { analyzeMediaWithVision } from "@/lib/ai";
@@ -18,8 +19,19 @@ let downloadMediaMessage: any = null;
  * 085175019595 -> "ErikRizki"), bukan angka LID mentah.
  */
 const contactNameByNumber = new Map<string, string>();
+const lastParticipantHarvestAt = new Map<string, number>();
 function rememberContact(contact: any): void {
   const displayName = (contact?.name || contact?.notify || contact?.verifiedName || "").trim();
+  const idJid = String(contact?.id ?? "");
+  // Panen permanen ke tabel WaContact (lintas restart), bukan hanya memori.
+  if (idJid.endsWith("@s.whatsapp.net")) {
+    void upsertContact({
+      phoneNumber: idJid,
+      lidNumber: contact?.lid ?? null,
+      pushName: displayName || null,
+      source: "contacts",
+    });
+  }
   if (!displayName) return;
   for (const jid of [contact?.id, contact?.lid]) {
     const digits = String(jid ?? "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
@@ -163,6 +175,21 @@ async function refreshGroups(sock: any, syncDb = false) {
     const now = Date.now();
     const groups = Object.values(all).map((g: any) => {
       state().groupMetaCache.set(g.id as string, { meta: g, at: now });
+      // Panen pasangan nomor<->LID seluruh peserta ke WaContact agar
+      // resolusi pengiriman berikutnya punya kamus persisten (lintas restart).
+      for (const p of Object.values(g.participants ?? {}) as any[]) {
+        // Grup LID: id = LID, phoneNumber = PN. Grup PN: id = PN, phoneNumber opsional.
+        const pnJid = String(p?.phoneNumber ?? (String(p?.id ?? "").endsWith("@s.whatsapp.net") ? p.id : ""));
+        const lidJid = String(p?.lid ?? (String(p?.id ?? "").endsWith("@lid") ? p.id : ""));
+        if (pnJid.endsWith("@s.whatsapp.net")) {
+          void upsertContact({
+            phoneNumber: pnJid,
+            lidNumber: lidJid || null,
+            pushName: null,
+            source: "group",
+          });
+        }
+      }
       return {
         id: g.id as string,
         name: (g.subject || g.name || "") as string,
@@ -170,6 +197,24 @@ async function refreshGroups(sock: any, syncDb = false) {
       };
     });
     state().groups = groups;
+    // Panen pasangan nomor<->LID dari groupMetadata grup terpantau
+    // (fetchAllParticipating tidak membawa phoneNumber per peserta).
+    const monitored = await db.groupConfig
+      .findMany({ select: { groupJid: true } })
+      .catch(() => []);
+    for (const mg of monitored) {
+      const last = lastParticipantHarvestAt.get(mg.groupJid) ?? 0;
+      if (Date.now() - last < 60 * 60_000) continue;
+      lastParticipantHarvestAt.set(mg.groupJid, Date.now());
+      const meta = await sock.groupMetadata(mg.groupJid).catch(() => null);
+      for (const pt of (meta?.participants ?? []) as any[]) {
+        const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
+        const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
+        if (pnJid.endsWith("@s.whatsapp.net")) {
+          void upsertContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
+        }
+      }
+    }
     if (syncDb) {
       await syncSessionIdentity(sock).catch((e) =>
         console.warn("[baileys-internal] sinkron identitas sesi gagal:", e instanceof Error ? e.message : e),
@@ -232,12 +277,35 @@ async function storeMessage(msg: any): Promise<boolean> {
     }
   }
 
-  const finalContent = content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
+  // Saring stub kosong: pesan terhapus/diedit (protocol) dan album yang
+  // captionnya kosong datang sebagai TEXT tanpa isi dan tanpa pengirim di
+  // payload history-sync — jangan disimpan sebagai baris placeholder.
+  const protocolMessage = (msg.message ?? {}) as Record<string, any>;
+  const editedText: string =
+    protocolMessage.protocolMessage?.editedMessage?.conversation ||
+    protocolMessage.protocolMessage?.editedMessage?.extendedTextMessage?.text ||
+    "";
+  if (detected.type === "TEXT" && !content.trim() && !detected.caption.trim() && !editedText.trim()) {
+    return false;
+  }
+
+  const finalContent = editedText.trim() || content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
   // Resolusi pengirim: participant bisa PN (@s.whatsapp.net) atau LID
   // (@lid). Nomor yang disimpan adalah nomor HP (PN) bila bisa
   // dipetakan dari LID, dan namanya mengikuti info kontak untuk nomor
   // itu. JID grup tidak pernah dipakai sebagai pengirim.
-  const participantCandidates = [key.participant || "", key.participantAlt || ""];
+  const participantCandidates = [
+    key.participant || "",
+    key.participantAlt || "",
+    (msg as any).participant || "",
+    (msg as any).participantPn || "",
+  ];
+  if (key.fromMe) {
+    const selfAuthor = String((msg as any).originalSelfAuthorUserJidString ?? "");
+    if (selfAuthor) participantCandidates.push(selfAuthor);
+    if (state().meId) participantCandidates.push(state().meId);
+    if (state().meLid) participantCandidates.push(state().meLid);
+  }
   let pnJid = participantCandidates.find((value) => value.endsWith("@s.whatsapp.net")) ?? "";
   const lidJid = participantCandidates.find((value) => value.endsWith("@lid")) ?? "";
   if (!pnJid && lidJid) {
@@ -247,17 +315,59 @@ async function storeMessage(msg: any): Promise<boolean> {
     if (mapped) pnJid = String(mapped);
   }
   const digitsOf = (value: string): string => value.split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
-  const senderNumber =
+  let senderNumber =
     digitsOf(pnJid) ||
     digitsOf(lidJid) ||
     digitsOf(participantCandidates[0]) ||
     (jid.endsWith("@g.us") ? "" : digitsOf(jid));
-  const senderName =
+  let senderName =
     msg.pushName ||
     contactNameFor(senderNumber) ||
     contactNameFor(digitsOf(lidJid)) ||
     senderNumber ||
     "Anggota grup";
+
+  // Fallback cache lokal persisten (/aiapp): nama belum teresolusi (angka
+  // saja / "Anggota grup") dicari di tabel WaContact; LID yang belum punya
+  // nomor dipasangkan lewat cache DB lalu metadata grup yang sudah ada.
+  const lidDigits = digitsOf(lidJid);
+  const isRealName = (v: string): boolean =>
+    Boolean(v.trim()) && !/^\d+$/.test(v.trim()) && v !== "Anggota grup";
+  if (!isRealName(senderName)) {
+    const dbName =
+      (senderNumber ? await findContactName(senderNumber).catch(() => "") : "") ||
+      (lidDigits ? await findContactName(lidDigits).catch(() => "") : "");
+    if (dbName) senderName = dbName;
+  }
+  if (!pnJid && lidDigits && !isRealName(senderName)) {
+    const pair = await findContactPair(lidDigits).catch(() => null);
+    if (pair?.phoneNumber) {
+      senderNumber = pair.phoneNumber;
+      senderName = (await findContactName(pair.phoneNumber).catch(() => "")) || senderName;
+    } else {
+      const meta = state().groupMetaCache.get(jid)?.meta;
+      const member = (meta?.participants ?? []).find(
+        (pt: any) => digitsOf(pt?.lid ?? "") === lidDigits,
+      );
+      const memberPn = member ? digitsOf(member?.id ?? "") : "";
+      if (memberPn && memberPn !== lidDigits) {
+        senderNumber = memberPn;
+        const n = await findContactName(memberPn).catch(() => "");
+        if (n) senderName = n;
+        void upsertContact({ phoneNumber: memberPn, lidNumber: lidJid, pushName: null, source: "group" });
+      }
+    }
+  }
+  // Panen identitas dari pesan live: nama+nomor tersimpan untuk dipakai
+  // saat history-sync nanti (bahkan setelah proses restart).
+  if (msg.pushName && pnJid && senderNumber) {
+    void upsertContact({
+      phoneNumber: senderNumber,
+      lidNumber: lidJid || null,
+      pushName: msg.pushName,
+      source: "live",
+    });
+  }
   await storeMessageRecord({
     sessionId: session.id,
     groupConfigId: group.id,

@@ -7,7 +7,15 @@ import { computePromptHash } from "@/lib/ai-meta";
 import { setReportConclusionMeta } from "@/lib/repositories/reports";
 import { findReportWithGroup } from "@/lib/repositories/reports";
 import { mergeConsecutiveMessages } from "@/lib/message-grouping";
+import { db } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
+
+/** Rentang satu hari penuh (Asia/Jakarta) yang memuat tanggal acuan. */
+function jakartaDayRangeFor(date: Date): { start: Date; end: Date } {
+  const day = date.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+  const start = new Date(`${day}T00:00:00+07:00`);
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+}
 
 const schema = z.object({ prompt: z.string().max(4000).optional() });
 
@@ -15,6 +23,10 @@ const schema = z.object({ prompt: z.string().max(4000).optional() });
  * Tahap 2 — kesimpulan dari data hasil ekstraksi mengikuti prompt pengguna.
  * Prompt diambil dari body bila dikirim, else prompt khusus grup,
  * else prompt master. Hasil disimpan di SummaryReport.conclusion.
+ * Konteksnya HARI PENUH laporan ini (bukan hanya batch terpilih):
+ * semua baris terstruktur dan pesan pada hari yang sama (Asia/Jakarta)
+ * digabung, agar kesimpulan "dari pagi sampai saat ini" benar-benar
+ * mencakup keseluruhan hari.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await requireApiAuth(req);
@@ -31,12 +43,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const prompt = parsed.data.prompt?.trim() || report.group.customPrompt?.trim() || settings.defaultSystemPrompt;
 
   try {
+    const { start: dayStart, end: dayEnd } = jakartaDayRangeFor(report.periodEnd);
+    const dayReports = await db.summaryReport.findMany({
+      where: {
+        groupId: report.groupId,
+        periodStart: { lt: dayEnd },
+        periodEnd: { gte: dayStart },
+      },
+      orderBy: { periodStart: "asc" },
+      select: { structuredData: true },
+    });
+    const dayRows = dayReports.flatMap(
+      (r) => (r.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"],
+    );
     const periodMessages = mergeConsecutiveMessages(
-      await listByPeriod(report.group.sessionId, report.group.groupJid, report.periodStart, report.periodEnd),
+      await listByPeriod(report.group.sessionId, report.group.groupJid, dayStart, dayEnd),
     );
     const conclusion = await concludeFromRows({
-      rows: (report.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"],
-      prompt,
+      rows: dayRows.length ? dayRows : ((report.structuredData ?? []) as unknown as Parameters<typeof concludeFromRows>[0]["rows"]),
+      prompt: `${prompt}\n\nCakupan data berikut adalah SELURUH hari ini (${dayStart.toISOString()} s/d ${dayEnd.toISOString()}), gabungan semua laporan hari ini — simpulkan dari pagi sampai saat ini, bukan hanya batch terakhir.`,
       groupName: report.group.groupName,
       contextMessages: periodMessages,
     });

@@ -47,6 +47,16 @@ export function detectMedia(rawMessage: Record<string, any> | undefined | null):
     return null;
   };
 
+  // Album foto (beberapa gambar dalam satu giliran): caption ada di level album.
+  if (msg.albumMessage) {
+    const album = from("albumMessage");
+    return {
+      type: "IMAGE",
+      mimeType: "image/jpeg",
+      caption: typeof album.caption === "string" ? album.caption : "",
+    };
+  }
+
   return (
     oneOf({ imageMessage: "IMAGE", stickerMessage: "IMAGE" }) ??
     oneOf({ videoMessage: "VIDEO" }) ??
