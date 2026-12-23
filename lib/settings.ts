@@ -7,6 +7,7 @@ export interface ResolvedSettings {
   aiProvider: string;
   openRouterApiKey: string;
   openRouterModel: string;
+  aiBaseUrl: string;
   enableVision: boolean;
   r2AccountId: string;
   r2AccessKey: string;
@@ -37,6 +38,7 @@ export async function getSettings(): Promise<ResolvedSettings> {
     aiProvider: row.aiProvider || "gemini",
     openRouterApiKey: decryptSecret(row.openRouterApiKey) || process.env.OPENROUTER_API_KEY || "",
     openRouterModel: row.openRouterModel || "openrouter/free",
+    aiBaseUrl: row.aiBaseUrl || process.env.AI_BASE_URL || "",
     enableVision: row.enableVision,
     r2AccountId: row.r2AccountId || process.env.R2_ACCOUNT_ID || "",
     r2AccessKey: row.r2AccessKey || process.env.R2_ACCESS_KEY_ID || "",
