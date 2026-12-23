@@ -278,6 +278,14 @@ export async function chatWithContext(params: {
   return (res.text ?? "").trim();
 }
 
+let visionCooldownUntil = 0;
+
+function tripVisionCooldown(err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  const minutes = /HTTP (402|401|403)/.test(msg) ? 30 : 5;
+  visionCooldownUntil = Date.now() + minutes * 60_000;
+}
+
 export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): Promise<string> {
   const cfg = await getSettings();
   const isAudio = mimeType.startsWith("audio/");
@@ -288,63 +296,80 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
     : "Deskripsikan media ini secara faktual dan singkat dalam Bahasa Indonesia: objek utama, merek/tipe, warna, teks atau plat nomor yang terbaca. Bila ini video, transkripsikan juga ucapan yang terdengar.";
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+    // Dokumen teks langsung dibaca tanpa model.
+    if (mimeType.startsWith("text/")) {
+      return buffer.toString("utf8").slice(0, 8000).trim();
+    }
+    // Audio/video via OpenRouter mensyaratkan saldo berbayar (HTTP 402
+    // pada key free-tier) — lewati diam-diam kecuali eksplisit diizinkan;
+    // pemanggil memakai caption sebagai fallback.
+    if ((mimeType.startsWith("audio/") || mimeType.startsWith("video/")) && process.env.OPENROUTER_ALLOW_PAID_MEDIA !== "1") {
+      return "";
+    }
+    // Circuit breaker: setelah kegagalan (402/429/503) jangan menghantam
+    // API untuk setiap media berikutnya — history sync bisa membawa
+    // ratusan media lama dalam sekali jalan.
+    if (Date.now() < visionCooldownUntil) return "";
     // Model teks gratis (openrouter/free) tidak bisa melihat gambar /
     // mendengar audio — media selalu lewat model vision khusus.
     const visionModel = process.env.OPENROUTER_VISION_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free";
-    if (mimeType.startsWith("image/")) {
-      return openRouterChat(cfg.openRouterApiKey, visionModel, [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
-          ],
-        },
-      ]);
+    try {
+      if (mimeType.startsWith("image/")) {
+        const imageUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
+        const imageModels = [...new Set([visionModel, process.env.OPENROUTER_VISION_FALLBACK_MODEL || "nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-26b-a4b-it:free"])];
+        let lastError: unknown = null;
+        for (const model of imageModels) {
+          try {
+            return await openRouterChat(cfg.openRouterApiKey, model, [
+              { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageUrl } }] },
+            ]);
+          } catch (e) { lastError = e; }
+        }
+        throw lastError ?? new Error("Semua model vision gagal.");
+      }
+      if (mimeType.startsWith("audio/")) {
+        const format = mimeType.split(";")[0].split("/")[1]?.trim() || "ogg";
+        return await openRouterChat(cfg.openRouterApiKey, visionModel, [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              { type: "input_audio", input_audio: { data: buffer.toString("base64"), format } },
+            ],
+          },
+        ]);
+      }
+      if (mimeType.startsWith("video/")) {
+        // Model vision Gemini via OpenRouter menerima video_url data URI;
+        // bila model menolak formatnya, pemanggil menangkap dan memakai caption.
+        return await openRouterChat(cfg.openRouterApiKey, visionModel, [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              { type: "video_url", video_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
+            ],
+          },
+        ]);
+      }
+      if (mimeType === "application/pdf") {
+        // PDF lewat part file OpenRouter (model Gemini mendukungnya);
+        // bila model menolak, pemanggil menangkap dan memakai caption.
+        return await openRouterChat(cfg.openRouterApiKey, visionModel, [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              { type: "file", file: { filename: "dokumen.pdf", file_data: `data:${mimeType};base64,${buffer.toString("base64")}` } },
+            ],
+          },
+        ]);
+      }
+      throw new Error(`Jenis media ${mimeType} belum didukung jalur OpenRouter.`);
+    } catch (e) {
+      tripVisionCooldown(e);
+      throw e;
     }
-    if (mimeType.startsWith("audio/")) {
-      const format = mimeType.split(";")[0].split("/")[1]?.trim() || "ogg";
-      return openRouterChat(cfg.openRouterApiKey, visionModel, [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            { type: "input_audio", input_audio: { data: buffer.toString("base64"), format } },
-          ],
-        },
-      ]);
-    }
-    if (mimeType.startsWith("video/")) {
-      // Model vision Gemini via OpenRouter menerima video_url data URI;
-      // bila model menolak formatnya, pemanggil menangkap dan memakai caption.
-      return openRouterChat(cfg.openRouterApiKey, visionModel, [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            { type: "video_url", video_url: { url: `data:${mimeType};base64,${buffer.toString("base64")}` } },
-          ],
-        },
-      ]);
-    }
-    if (mimeType.startsWith("text/")) {
-      // Dokumen teks: isinya langsung bisa dibaca tanpa model.
-      return buffer.toString("utf8").slice(0, 8000).trim();
-    }
-    if (mimeType === "application/pdf") {
-      // PDF lewat part file OpenRouter (model Gemini mendukungnya);
-      // bila model menolak, pemanggil menangkap dan memakai caption.
-      return openRouterChat(cfg.openRouterApiKey, visionModel, [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            { type: "file", file: { filename: "dokumen.pdf", file_data: `data:${mimeType};base64,${buffer.toString("base64")}` } },
-          ],
-        },
-      ]);
-    }
-    throw new Error(`Jenis media ${mimeType} belum didukung jalur OpenRouter.`);
   }
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Copy, FileText, Image as ImageIcon, Pause, Play, Search } from "lucide-react";
+import { Copy, FileText, Image as ImageIcon, Music, Pause, Play, Search, Video } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type GroupConfig, type MessageLogRow, type MessageType } from "@/types/whatsapp";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +52,10 @@ export function LiveLogsView() {
     let alive = true;
     const load = async () => {
       try {
-        const qs = groupFilter === "ALL" ? "limit=120" : `limit=120&groupJid=${encodeURIComponent(groupFilter)}`;
+        const params = new URLSearchParams({ limit: "200" });
+        if (groupFilter !== "ALL") params.set("groupJid", groupFilter);
+        if (filter !== "ALL") params.set("type", filter);
+        const qs = params.toString();
         const data = await apiFetch<{ messages: MessageLogRow[] }>(`/api/messages?${qs}`);
         if (alive) setMessages(data.messages);
       } catch {
@@ -64,7 +67,7 @@ export function LiveLogsView() {
     load();
     const t = setInterval(() => { if (!paused) load(); }, 5000);
     return () => { alive = false; clearInterval(t); };
-  }, [paused, groupFilter]);
+  }, [paused, groupFilter, filter]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -151,6 +154,10 @@ export function LiveLogsView() {
                 {m.messageType === "IMAGE" && m.mediaUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={m.mediaUrl} alt="" className="size-12 shrink-0 rounded-md object-cover" />
+                ) : m.messageType === "VIDEO" ? (
+                  <span className={`flex size-12 shrink-0 items-center justify-center rounded-md ${m.mediaUrl ? "bg-amber-500/10 text-amber-500" : "bg-muted text-muted-foreground"}`}><Video className="size-5" /></span>
+                ) : m.messageType === "AUDIO" ? (
+                  <span className={`flex size-12 shrink-0 items-center justify-center rounded-md ${m.mediaUrl ? "bg-sky-500/10 text-sky-500" : "bg-muted text-muted-foreground"}`}><Music className="size-5" /></span>
                 ) : m.messageType === "IMAGE" ? (
                   <span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-500"><ImageIcon className="size-5" /></span>
                 ) : (
@@ -167,6 +174,12 @@ export function LiveLogsView() {
                   <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{m.content}</p>
                   {m.aiVisionNote && (
                     <p className="mt-0.5 line-clamp-1 text-xs italic text-emerald-600 dark:text-emerald-400">AI: {m.aiVisionNote}</p>
+                  )}
+                  {m.messageType === "VIDEO" && m.mediaUrl && (
+                    <video src={m.mediaUrl} controls preload="metadata" className="mt-2 max-h-52 w-full max-w-sm rounded-md border bg-black" />
+                  )}
+                  {m.messageType === "AUDIO" && m.mediaUrl && (
+                    <audio src={m.mediaUrl} controls preload="metadata" className="mt-2 w-full max-w-sm" />
                   )}
                   <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {formatDateTime(m.timestamp)} · {m.groupJid}
