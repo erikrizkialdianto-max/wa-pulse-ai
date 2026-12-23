@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  // Baileys v7 (baileys-core) membaca aset WASM dari disk; bila dibundel
+  // Turbopack/webpack asetnya berubah jadi URL web dan gagal dibaca
+  // (QR pairing tidak pernah muncul). Muat langsung dari node_modules.
+  serverExternalPackages: ["@whiskeysockets/baileys", "baileys-core", "baileys"],
   turbopack: {
     rules: {
       "*.css": {
