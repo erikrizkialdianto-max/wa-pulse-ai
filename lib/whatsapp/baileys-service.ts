@@ -358,15 +358,6 @@ async function storeMessage(msg: any): Promise<boolean> {
       }
     }
   }
-  // Gerbang anti-data-tanpa-sumber: nama asli ATAU nomor PN wajib ada.
-  // LID polos yang tak terpetakan dan label generik ditolak di sini.
-  const hasVerifiedIdentity =
-    isRealName(senderName) ||
-    (pnJid.endsWith("@s.whatsapp.net") && /^[0-9]{8,}$/.test(senderNumber));
-  if (!hasVerifiedIdentity) {
-    return false;
-  }
-
   // Panen identitas dari pesan live: nama+nomor tersimpan untuk dipakai
   // saat history-sync nanti (bahkan setelah proses restart).
   if (msg.pushName && pnJid && senderNumber) {
