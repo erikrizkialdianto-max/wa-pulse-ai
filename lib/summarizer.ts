@@ -1,6 +1,7 @@
 import type { SummaryRow } from "@/lib/ai";
 import { concludeFromRows, summarizeFreeText, summarizeStructured } from "@/lib/ai";
 import { displaySenderName, estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
+import { indexReportSections } from "@/lib/ai-index";
 import { db } from "@/lib/db";
 import { AI_PROMPT_VERSION, AI_SCHEMA_VERSION, computePromptHash, computeSourceHash, sha256Hex, toAiErrorCode } from "@/lib/ai-meta";
 import { claimAiJob, failAiJob, findAiJobByKey } from "@/lib/repositories/ai-jobs";
@@ -205,6 +206,14 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
     return created;
   });
   await updateGroup(group.id, { lastSummarizedAt: new Date() });
+  await indexReportSections({
+    reportId: report.id,
+    groupId: group.id,
+    groupJid: group.groupJid,
+    groupName: group.groupName,
+    rows,
+    periodEnd,
+  }).catch(() => 0);
 
   if (opts?.send === false) {
     return { report, rows, sentToWa: false, destination };
