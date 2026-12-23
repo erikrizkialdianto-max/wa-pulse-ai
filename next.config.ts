@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   // Turbopack/webpack asetnya berubah jadi URL web dan gagal dibaca
   // (QR pairing tidak pernah muncul). Muat langsung dari node_modules.
   serverExternalPackages: ["@whiskeysockets/baileys", "baileys-core", "baileys"],
+  // Akses dev via 127.0.0.1: tanpa ini resource HMR dev terblokir dan
+  // halaman bisa macet di skeleton loading.
+  allowedDevOrigins: ["127.0.0.1"],
   turbopack: {
     rules: {
       "*.css": {
