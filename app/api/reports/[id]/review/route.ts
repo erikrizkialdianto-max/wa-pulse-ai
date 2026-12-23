@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth";
 import { concludeFromRows } from "@/lib/ai";
 import { listByPeriod } from "@/lib/repositories/messages";
-import { setReportConclusion } from "@/lib/repositories/reports";
+import { computePromptHash } from "@/lib/ai-meta";
+import { setReportConclusionMeta } from "@/lib/repositories/reports";
 import { findReportWithGroup } from "@/lib/repositories/reports";
 import { mergeConsecutiveMessages } from "@/lib/message-grouping";
 import { getSettings } from "@/lib/settings";
@@ -42,7 +43,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!conclusion.trim()) {
       return NextResponse.json({ ok: false, error: "AI tidak menghasilkan kesimpulan." }, { status: 502 });
     }
-    const updated = await setReportConclusion(id, conclusion.trim());
+    const updated = await setReportConclusionMeta(id, conclusion.trim(), {
+      model: settings.aiProvider === "openrouter" ? settings.openRouterModel : settings.geminiModel,
+      promptHash: computePromptHash(prompt),
+    });
     return NextResponse.json({ ok: true, conclusion: updated.conclusion, report: updated });
   } catch (e) {
     return NextResponse.json(

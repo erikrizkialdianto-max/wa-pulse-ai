@@ -1,9 +1,12 @@
 import type { SummaryRow } from "@/lib/ai";
 import { concludeFromRows, summarizeFreeText, summarizeStructured } from "@/lib/ai";
 import { displaySenderName, estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
+import { db } from "@/lib/db";
+import { AI_PROMPT_VERSION, AI_SCHEMA_VERSION, computePromptHash, computeSourceHash, sha256Hex, toAiErrorCode } from "@/lib/ai-meta";
+import { claimAiJob, failAiJob, findAiJobByKey } from "@/lib/repositories/ai-jobs";
 import { findGroupWithSession, updateGroup } from "@/lib/repositories/groups";
-import { listUnsummarized, markSummarized } from "@/lib/repositories/messages";
-import { createReport, markReportSent, setReportConclusion } from "@/lib/repositories/reports";
+import { listUnsummarized } from "@/lib/repositories/messages";
+import { markReportSent, setReportConclusionMeta } from "@/lib/repositories/reports";
 
 /** Teks yang dikirim ke WA: kesimpulan tahap 2 bila ada, else tabel hasil ekstraksi. */
 export function buildReportSendText(groupName: string, markdownSummary: string, conclusion: string | null | undefined): string {
@@ -112,40 +115,95 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   // grup dipakai di tahap 2 (kesimpulan saat Review/kirim), bukan di sini.
   const systemPrompt =
     settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
+
+  // Provenans & idempotensi job AI (/aiapp A3): kunci dari sumber + prompt + model.
+  const sourceHash = computeSourceHash(messages);
+  const promptHash = computePromptHash(systemPrompt);
+  const modelName = settings.aiProvider === "openrouter" ? settings.openRouterModel : settings.geminiModel;
+  const idempotencyKey = sha256Hex(
+    [group.id, sourceHash, promptHash, settings.aiProvider, modelName, "summarize"].join("|"),
+  );
+  const existingJob = await findAiJobByKey(idempotencyKey).catch(() => null);
+  if (
+    existingJob &&
+    (existingJob.status === "running" || existingJob.status === "pending") &&
+    Date.now() - existingJob.updatedAt.getTime() < 15 * 60_000
+  ) {
+    throw new Error("Ringkasan grup ini sedang diproses.");
+  }
+  const job = await claimAiJob({
+    kind: "summarize",
+    groupId: group.id,
+    idempotencyKey,
+    provenance: { model: modelName, provider: settings.aiProvider, promptHash, sourceHash },
+  }).catch(() => null);
+
   const mergedMessages = mergeConsecutiveMessages(messages);
-  const rows = await summarizeStructured({
-    messages: mergedMessages,
-    systemPrompt,
-    groupName: group.groupName,
-  });
+  let rows;
+  let markdown: string;
+  try {
+    rows = await summarizeStructured({
+      messages: mergedMessages,
+      systemPrompt,
+      groupName: group.groupName,
+    });
+
+    let md = rowsToMarkdown(rows, group.groupName, messages);
+    if (!rows.length) {
+      // Ekstraksi terstruktur kosong (mis. obrolan kasual tanpa unit/harga):
+      // pakai ringkasan teks bebas dari prompt master, bukan daftar mentah.
+      const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
+      if (freeText.trim()) {
+        md = `🛵 *Ringkasan ${group.groupName}*\n\n${freeText.trim()}`;
+      }
+    }
+    markdown = md;
+  } catch (e) {
+    if (job) await failAiJob(job.id, toAiErrorCode(e));
+    throw e;
+  }
 
   const periodStart = messages[0].timestamp;
   const periodEnd = messages[messages.length - 1].timestamp;
-  let markdown = rowsToMarkdown(rows, group.groupName, messages);
-  if (!rows.length) {
-    // Ekstraksi terstruktur kosong (mis. obrolan kasual tanpa unit/harga):
-    // pakai ringkasan teks bebas dari prompt master, bukan daftar mentah.
-    const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
-    if (freeText.trim()) {
-      markdown = `🛵 *Ringkasan ${group.groupName}*\n\n${freeText.trim()}`;
-    }
-  }
 
   const destination = resolveReportDestination(group.targetRecipient, group.session.phoneNumber, group.groupJid);
 
-  const report = await createReport({
-    group: { connect: { id: group.id } },
-    periodStart,
-    periodEnd,
-    structuredData: rows as never,
-    markdownSummary: markdown,
-    sentToWa: false,
-    destination,
-    messageCount: messages.length,
-    estimatedTokens: estimateTokens(messages),
+  const messageIds = messages.map((m) => m.id);
+  const report = await db.$transaction(async (tx) => {
+    const created = await tx.summaryReport.create({
+      data: {
+        group: { connect: { id: group.id } },
+        periodStart,
+        periodEnd,
+        structuredData: rows as never,
+        markdownSummary: markdown,
+        sentToWa: false,
+        destination,
+        messageCount: messages.length,
+        estimatedTokens: estimateTokens(messages),
+        model: modelName,
+        provider: settings.aiProvider,
+        promptHash,
+        promptVersion: AI_PROMPT_VERSION,
+        sourceHash,
+        sourceMessageIds: messageIds,
+        aiStatus: "sukses",
+        processedAt: new Date(),
+        schemaVersion: AI_SCHEMA_VERSION,
+      },
+    });
+    await tx.messageLog.updateMany({
+      where: { id: { in: messageIds } },
+      data: { isSummarized: true },
+    });
+    if (job) {
+      await tx.aiJob.update({
+        where: { id: job.id },
+        data: { status: "sukses", finishedAt: new Date(), errorCode: null, reportId: created.id },
+      });
+    }
+    return created;
   });
-
-  await markSummarized(messages.map((m) => m.id));
   await updateGroup(group.id, { lastSummarizedAt: new Date() });
 
   if (opts?.send === false) {
@@ -159,7 +217,10 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
       if (group.customPrompt) {
         const conclusion = await concludeFromRows({ rows, prompt: group.customPrompt, groupName: group.groupName, contextMessages: mergedMessages }).catch(() => "");
         if (conclusion.trim()) {
-          await setReportConclusion(report.id, conclusion.trim());
+          await setReportConclusionMeta(report.id, conclusion.trim(), {
+            model: modelName,
+            promptHash: computePromptHash(group.customPrompt),
+          });
           sendText = buildReportSendText(group.groupName, markdown, conclusion);
         }
       }

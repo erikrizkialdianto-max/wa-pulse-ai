@@ -1,3 +1,4 @@
+import { sha256Hex } from "@/lib/ai-meta";
 import { db } from "@/lib/db";
 
 /** Repository pesan (MessageLog). */
@@ -93,9 +94,33 @@ export async function storeMessage(data: {
 
   return db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
-    create: data,
+    create: { ...data, contentHash: sha256Hex(data.content) },
     update: {},
   });
+}
+
+/**
+ * Agregat terhitung dari database untuk konteks chatbot (/aiapp):
+ * angka-angka ini dihitung query, bukan oleh model.
+ */
+export async function getChatAggregates(groupJid?: string) {
+  const where = groupJid ? { groupJid } : {};
+  const [totalMessages, topSenderGroups, reportCount] = await Promise.all([
+    db.messageLog.count({ where }),
+    db.messageLog.groupBy({
+      by: ["senderName"],
+      where,
+      _count: { _all: true },
+      orderBy: { _count: { senderName: "desc" } },
+      take: 5,
+    }),
+    db.summaryReport.count({ where: groupJid ? { group: { groupJid } } : {} }),
+  ]);
+  return {
+    totalMessages,
+    totalReports: reportCount,
+    topSenders: topSenderGroups.map((g) => ({ name: g.senderName, count: g._count._all })),
+  };
 }
 
 /** Cari pesan yang cocok kata kunci (isi/catatan vision) untuk konteks chatbot. */

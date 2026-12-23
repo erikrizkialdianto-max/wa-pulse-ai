@@ -5,7 +5,7 @@ import { requireApiAuth } from "@/lib/auth";
 import { buildChatContext } from "@/lib/chatbot-context";
 import { checkRateLimit, clientIp, recordAttempt } from "@/lib/rate-limit";
 import { findGroupWithSession } from "@/lib/repositories/groups";
-import { listRecentMessages, searchMessagesByTerms } from "@/lib/repositories/messages";
+import { getChatAggregates, listRecentMessages, searchMessagesByTerms } from "@/lib/repositories/messages";
 import { listReports } from "@/lib/repositories/reports";
 
 const schema = z.object({
@@ -44,10 +44,11 @@ export async function POST(req: Request) {
   let groupJid: string | undefined;
   if (parsed.data.groupId) {
     const group = await findGroupWithSession(parsed.data.groupId);
-    if (group) {
-      groupName = group.groupName;
-      groupJid = group.groupJid;
+    if (!group) {
+      return NextResponse.json({ ok: false, error: "Grup tidak ditemukan." }, { status: 404 });
     }
+    groupName = group.groupName;
+    groupJid = group.groupJid;
   }
 
   const lastUserMessage =
@@ -63,13 +64,22 @@ export async function POST(req: Request) {
     .filter((term) => !stopWords.has(term))
     .slice(0, 6);
 
-  const [reports, recent, relevant] = await Promise.all([
+  const [reports, recent, relevant, aggregates] = await Promise.all([
     listReports({ groupId: parsed.data.groupId }, 5),
     listRecentMessages(40, groupJid),
     searchMessagesByTerms(searchTerms, groupJid, 30).catch(() => []),
+    getChatAggregates(groupJid).catch(() => null),
   ]);
+  const aggregatesBlock = aggregates
+    ? [
+        "ANGKA TERHITUNG SISTEM (dihitung server dari database, bukan perkiraan):",
+        `- Total pesan tersimpan: ${aggregates.totalMessages}`,
+        `- Total laporan ringkasan: ${aggregates.totalReports}`,
+        `- Pengirim terbanyak: ${aggregates.topSenders.map((t) => `${t.name} (${t.count} pesan)`).join(", ") || "-"}`,
+      ].join("\n")
+    : "";
 
-  const contextText = buildChatContext(
+  const contextText = `${aggregatesBlock ? aggregatesBlock + "\n\n" : ""}${buildChatContext(
     reports.map((r) => ({
       groupName: r.group.groupName,
       createdAt: r.createdAt,
@@ -92,7 +102,7 @@ export async function POST(req: Request) {
       aiVisionNote: m.aiVisionNote,
       timestamp: m.timestamp,
     })),
-  );
+  )}`;
 
   try {
     const answer = await chatWithContext({ history: parsed.data.messages.slice(-20), contextText, groupName });

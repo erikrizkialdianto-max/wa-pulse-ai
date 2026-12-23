@@ -1,7 +1,9 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { parseSummaryArray } from "@/lib/ai-parse";
 import { displaySenderName } from "@/lib/message-grouping";
+import { z } from "zod";
 import { getSettings } from "@/lib/settings";
+import { AI_CALL_TIMEOUT_MS, withAiTimeout, wrapAsData } from "@/lib/ai-meta";
 
 export interface SummaryRow {
   waktu: string;
@@ -22,16 +24,29 @@ async function openRouterChat(
   messages: Array<{ role: string; content: unknown }>,
   jsonObject = false,
 ): Promise<string> {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.2,
-      ...(jsonObject ? { response_format: { type: "json_object" } } : {}),
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_CALL_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.2,
+        ...(jsonObject ? { response_format: { type: "json_object" } } : {}),
+      }),
+    });
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") {
+      throw new Error("TIMEOUT: panggilan model melebihi batas waktu");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`OpenRouter HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return json.choices?.[0]?.message?.content ?? "";
@@ -52,6 +67,31 @@ const SUMMARY_SCHEMA = {
     required: ["waktu", "penjual", "item", "spesifikasi", "harga", "media"],
   },
 };
+
+const summaryRowSchema = z.object({
+  waktu: z.string(),
+  penjual: z.string(),
+  item: z.string(),
+  spesifikasi: z.string(),
+  harga: z.string(),
+  media: z.string(),
+});
+
+/**
+ * Validasi server atas baris hasil model (kedua provider): baris yang
+ * tidak sesuai skema dibuang; bila mayoritas baris invalid, ekstraksi
+ * dianggap gagal total (pemanggil memakai fallback).
+ */
+export function validateSummaryRows(parsed: unknown[]): SummaryRow[] {
+  if (!parsed.length) return [];
+  const valid: SummaryRow[] = [];
+  for (const item of parsed) {
+    const result = summaryRowSchema.safeParse(item);
+    if (result.success) valid.push(result.data);
+  }
+  if (valid.length <= parsed.length / 2) return [];
+  return valid;
+}
 
 export async function summarizeStructured(params: {
   messages: Array<{ senderName: string; senderNumber: string; content: string; aiVisionNote?: string | null; mediaUrl?: string | null; timestamp: Date }>;
@@ -86,7 +126,7 @@ export async function summarizeStructured(params: {
     const call = (jsonObject: boolean) =>
       openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
         { role: "system", content: system },
-        { role: "user", content: `Grup: ${params.groupName}\n\nPercakapan:\n${transcript}` },
+        { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("percakapan grup", transcript)}` },
       ], jsonObject);
     let text: string;
     try {
@@ -98,19 +138,19 @@ export async function summarizeStructured(params: {
         throw e;
       }
     }
-    return parseSummaryArray(text) as SummaryRow[];
+    return validateSummaryRows(parseSummaryArray(text));
   }
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: `Grup: ${params.groupName}\n\n${params.systemPrompt}\n\nPercakapan:\n${transcript}`,
     config: { responseMimeType: "application/json", responseSchema: SUMMARY_SCHEMA },
-  });
+  }));
 
   const text = res.text ?? "[]";
-  return parseSummaryArray(text) as SummaryRow[];
+  return validateSummaryRows(parseSummaryArray(text));
 }
 
 /**
@@ -149,17 +189,17 @@ export async function summarizeFreeText(params: {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
-      { role: "user", content: `Grup: ${params.groupName}\n\nPercakapan:\n${transcript}` },
+      { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("percakapan grup", transcript)}` },
     ]);
     return text.trim();
   }
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
-    contents: `Grup: ${params.groupName}\n\n${instruction}\n\nPercakapan:\n${transcript}`,
-  });
+    contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("percakapan grup", transcript)}`,
+  }));
   return (res.text ?? "").trim();
 }
 
@@ -222,17 +262,17 @@ export async function concludeFromRows(params: {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
-      { role: "user", content: `Grup: ${params.groupName}\n\n${context}` },
+      { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}` },
     ]);
     return text.trim();
   }
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
-    contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${context}`,
-  });
+    contents: `Grup: ${params.groupName}\n\n${instruction}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}`,
+  }));
   return (res.text ?? "").trim();
 }
 
@@ -250,35 +290,41 @@ export async function chatWithContext(params: {
   const system = [
     "Kamu asisten WA-Pulse (pemantau grup WhatsApp + perangkum AI).",
     "Jawab HANYA dari konteks data aplikasi berikut; bila jawaban tidak ada di data, katakan terus terang tidak ditemukan di data — jangan mengarang.",
+    "Untuk klaim angka (total, jumlah, terbanyak, rata-rata), gunakan HANYA blok ANGKA TERHITUNG SISTEM yang dihitung server dari database; jangan menghitung sendiri dari daftar pesan.",
     "Pengirim pesan di sebuah grup otomatis adalah ANGGOTA grup itu. Bila nama yang ditanyakan muncul sebagai pengirim pesan di grup, jawab YA dia anggota grup tersebut, sebutkan buktinya (waktu dan isi pesannya). Jangan memperdebatkan definisi keanggotaan dari data.",
     "Pertanyaan singkat satu kata/frasa (mis. nama produk/model) biasanya menanyakan ISI pesan, bukan nama pengirim — cari frasa itu di isi pesan dan laporan (terutama bagian PESAN RELEVAN bila ada) dan jawab dengan listing/bukti yang ditemukan; jangan menyimpulkan hanya dari daftar nama pengirim.",
     "Bahasa Indonesia, ringkas dan jelas, sebutkan nama/waktu bila relevan.",
     "Jawab dengan bahasa natural seperti orang ngobrol biasa — JANGAN pakai markdown (tanpa **tebal**, tanpa heading #, tanpa daftar berformat kaku), tanpa simbol berlebihan. Cukup kalimat biasa yang enak dibaca.",
     params.groupName ? `Konteks khusus grup: ${params.groupName}` : "Konteks semua grup terpantau.",
     "",
-    params.contextText,
+    wrapAsData("konteks data aplikasi", params.contextText),
   ].join("\n");
+
+  // Sanitasi riwayat: giliran "assistant" dari klien tidak dipercaya
+  // (bisa dipalsukan untuk menyuntik konteks). Hanya pesan user yang
+  // diteruskan, digabung menjadi satu giliran user.
+  const userText = params.history
+    .filter((h) => h.role === "user")
+    .map((h) => h.content)
+    .join("\n\n")
+    .trim();
 
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: system },
-      ...params.history.map((h) => ({ role: h.role, content: h.content })),
+      ...(userText ? [{ role: "user", content: userText }] : []),
     ]);
     return text.trim();
   }
 
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
-  const contents = params.history.map((h) => ({
-    role: h.role === "assistant" ? "model" : "user",
-    parts: [{ text: h.content }],
-  }));
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
-    contents,
+    contents: userText ? [{ role: "user", parts: [{ text: userText }] }] : [],
     config: { systemInstruction: system },
-  });
+  }));
   return (res.text ?? "").trim();
 }
 
@@ -377,10 +423,10 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
   }
   if (!cfg.geminiApiKey) throw new Error("GEMINI_API_KEY belum diatur di Settings.");
   const ai = client(cfg.geminiApiKey);
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: cfg.geminiModel,
     contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString("base64") } }] }],
-  });
+  }));
   return (res.text ?? "").trim();
 }
 
@@ -392,10 +438,10 @@ export async function testAiConnection(provider: string, apiKey: string, model?:
     return text.trim() || "(balasan kosong)";
   }
   const ai = client(apiKey);
-  const res = await ai.models.generateContent({
+  const res = await withAiTimeout(ai.models.generateContent({
     model: model || (await getSettings()).geminiModel,
     contents: "Balas satu kata: valid",
-  });
+  }));
   return (res.text ?? "").trim() || "(balasan kosong)";
 }
 
