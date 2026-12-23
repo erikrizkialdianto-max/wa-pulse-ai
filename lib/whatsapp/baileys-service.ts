@@ -232,7 +232,19 @@ async function storeMessage(msg: any): Promise<boolean> {
     }
   }
 
-  const finalContent = content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
+  // Saring stub kosong: pesan terhapus/diedit (protocol) dan album yang
+  // captionnya kosong datang sebagai TEXT tanpa isi dan tanpa pengirim di
+  // payload history-sync — jangan disimpan sebagai baris placeholder.
+  const protocolMessage = (msg.message ?? {}) as Record<string, any>;
+  const editedText: string =
+    protocolMessage.protocolMessage?.editedMessage?.conversation ||
+    protocolMessage.protocolMessage?.editedMessage?.extendedTextMessage?.text ||
+    "";
+  if (detected.type === "TEXT" && !content.trim() && !detected.caption.trim() && !editedText.trim()) {
+    return false;
+  }
+
+  const finalContent = editedText.trim() || content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
   // Resolusi pengirim: participant bisa PN (@s.whatsapp.net) atau LID
   // (@lid). Nomor yang disimpan adalah nomor HP (PN) bila bisa
   // dipetakan dari LID, dan namanya mengikuti info kontak untuk nomor

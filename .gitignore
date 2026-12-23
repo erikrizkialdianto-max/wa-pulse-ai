@@ -58,3 +58,5 @@ storage/backups/
 test-results/
 playwright-report/
 
+
+dev-autostart.log
