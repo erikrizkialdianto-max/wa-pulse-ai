@@ -135,8 +135,9 @@ export async function summarizeStructured(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const system = `${params.systemPrompt}\n\nBalas HANYA JSON array valid berisi objek {waktu, penjual, item, spesifikasi, harga, media}. Tanpa teks lain.`;
     const call = (jsonObject: boolean) =>
       openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
@@ -214,8 +215,9 @@ export async function summarizeFreeText(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
       { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("percakapan grup", transcript)}` },
@@ -301,8 +303,9 @@ export async function concludeFromRows(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: instruction },
       { role: "user", content: `Grup: ${params.groupName}\n\n${wrapAsData("data hasil ekstraksi dan pesan sumber", context)}` },
@@ -367,8 +370,9 @@ export async function chatWithContext(params: {
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     const text = await openRouterChat(cfg.openRouterApiKey, cfg.openRouterModel, [
       { role: "system", content: system },
       ...(userText ? [{ role: "user", content: userText }] : []),
@@ -439,8 +443,9 @@ export async function analyzeMediaWithVision(buffer: Buffer, mimeType: string): 
     }
   }
 
-  if (cfg.aiProvider === "openrouter") {
-    if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");
+  // Fallback OpenRouter bila key-nya ada (termasuk saat Gemini gagal
+  // karena kuota habis), apa pun provider utama di Settings.
+  if (cfg.openRouterApiKey) {
     // Circuit breaker: setelah kegagalan (402/429/503) jangan menghantam
     // API untuk setiap media berikutnya — history sync bisa membawa
     // ratusan media lama dalam sekali jalan.

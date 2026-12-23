@@ -10,11 +10,17 @@ export function listUnsummarized(sessionId: string, groupJid: string, take = 500
   });
 }
 
-export function listByPeriod(sessionId: string, groupJid: string, from: Date, to: Date) {
+export function listByPeriod(
+  sessionId: string,
+  groupJid: string,
+  from: Date,
+  to: Date,
+  opts?: { take?: number; latestFirst?: boolean },
+) {
   return db.messageLog.findMany({
     where: { sessionId, groupJid, timestamp: { gte: from, lte: to } },
-    orderBy: { timestamp: "asc" },
-    take: 500,
+    orderBy: { timestamp: opts?.latestFirst ? "desc" : "asc" },
+    take: opts?.take ?? 500,
   });
 }
 

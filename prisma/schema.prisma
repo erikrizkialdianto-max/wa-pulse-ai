@@ -204,7 +204,7 @@ model SystemSetting {
   r2BucketName          String?
   r2PublicUrl           String?
   mediaRetentionDays    Int      @default(7)
-  messageRetentionDays  Int      @default(30)
+  messageRetentionDays  Int      @default(0)
   defaultSystemPrompt   String   @db.Text
   rateLimitDelayMs      Int      @default(2000)
   delayMinMs            Int      @default(1500)

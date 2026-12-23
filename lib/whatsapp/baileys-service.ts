@@ -400,7 +400,10 @@ async function handleIncoming(sock: any) {
 
   // Paket history-sync dari WhatsApp (datang saat perangkat pertama tertaut
   // atau tersambung ulang): simpan pesan grup terpantau yang ikut di dalamnya.
-  sock.ev.on("messaging-history.set", async ({ messages }: { messages: any[] }) => {
+  sock.ev.on("messaging-history.set", async ({ messages, contacts }: { messages: any[]; contacts?: any[] }) => {
+    // Kontak ikut di payload history-sync: panen ke WaContact agar nama
+    // pengirim backlog bisa di-resolve pada delivery berikutnya.
+    for (const contact of contacts ?? []) rememberContact(contact);
     for (const msg of messages ?? []) {
       await storeMessage(msg).catch(() => null);
     }
