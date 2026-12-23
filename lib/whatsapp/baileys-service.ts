@@ -3,6 +3,7 @@ import path from "node:path";
 import QRCode from "qrcode";
 import { db } from "@/lib/db";
 import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
+import { findContactName, findContactPair, upsertContact } from "@/lib/repositories/contacts";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
 import { analyzeMediaWithVision } from "@/lib/ai";
@@ -20,6 +21,16 @@ let downloadMediaMessage: any = null;
 const contactNameByNumber = new Map<string, string>();
 function rememberContact(contact: any): void {
   const displayName = (contact?.name || contact?.notify || contact?.verifiedName || "").trim();
+  const idJid = String(contact?.id ?? "");
+  // Panen permanen ke tabel WaContact (lintas restart), bukan hanya memori.
+  if (idJid.endsWith("@s.whatsapp.net")) {
+    void upsertContact({
+      phoneNumber: idJid,
+      lidNumber: contact?.lid ?? null,
+      pushName: displayName || null,
+      source: "contacts",
+    });
+  }
   if (!displayName) return;
   for (const jid of [contact?.id, contact?.lid]) {
     const digits = String(jid ?? "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
@@ -259,17 +270,59 @@ async function storeMessage(msg: any): Promise<boolean> {
     if (mapped) pnJid = String(mapped);
   }
   const digitsOf = (value: string): string => value.split("@")[0].split(":")[0].replace(/[^0-9]/g, "");
-  const senderNumber =
+  let senderNumber =
     digitsOf(pnJid) ||
     digitsOf(lidJid) ||
     digitsOf(participantCandidates[0]) ||
     (jid.endsWith("@g.us") ? "" : digitsOf(jid));
-  const senderName =
+  let senderName =
     msg.pushName ||
     contactNameFor(senderNumber) ||
     contactNameFor(digitsOf(lidJid)) ||
     senderNumber ||
     "Anggota grup";
+
+  // Fallback cache lokal persisten (/aiapp): nama belum teresolusi (angka
+  // saja / "Anggota grup") dicari di tabel WaContact; LID yang belum punya
+  // nomor dipasangkan lewat cache DB lalu metadata grup yang sudah ada.
+  const lidDigits = digitsOf(lidJid);
+  const isRealName = (v: string): boolean =>
+    Boolean(v.trim()) && !/^\d+$/.test(v.trim()) && v !== "Anggota grup";
+  if (!isRealName(senderName)) {
+    const dbName =
+      (senderNumber ? await findContactName(senderNumber).catch(() => "") : "") ||
+      (lidDigits ? await findContactName(lidDigits).catch(() => "") : "");
+    if (dbName) senderName = dbName;
+  }
+  if (!pnJid && lidDigits && !isRealName(senderName)) {
+    const pair = await findContactPair(lidDigits).catch(() => null);
+    if (pair?.phoneNumber) {
+      senderNumber = pair.phoneNumber;
+      senderName = (await findContactName(pair.phoneNumber).catch(() => "")) || senderName;
+    } else {
+      const meta = state().groupMetaCache.get(jid)?.meta;
+      const member = (meta?.participants ?? []).find(
+        (pt: any) => digitsOf(pt?.lid ?? "") === lidDigits,
+      );
+      const memberPn = member ? digitsOf(member?.id ?? "") : "";
+      if (memberPn && memberPn !== lidDigits) {
+        senderNumber = memberPn;
+        const n = await findContactName(memberPn).catch(() => "");
+        if (n) senderName = n;
+        void upsertContact({ phoneNumber: memberPn, lidNumber: lidJid, pushName: null, source: "group" });
+      }
+    }
+  }
+  // Panen identitas dari pesan live: nama+nomor tersimpan untuk dipakai
+  // saat history-sync nanti (bahkan setelah proses restart).
+  if (msg.pushName && pnJid && senderNumber) {
+    void upsertContact({
+      phoneNumber: senderNumber,
+      lidNumber: lidJid || null,
+      pushName: msg.pushName,
+      source: "live",
+    });
+  }
   await storeMessageRecord({
     sessionId: session.id,
     groupConfigId: group.id,
