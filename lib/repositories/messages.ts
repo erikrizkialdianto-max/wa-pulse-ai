@@ -51,7 +51,7 @@ export function deleteSummarizedOlderThan(cutoff: Date) {
   });
 }
 
-export function storeMessage(data: {
+export async function storeMessage(data: {
   sessionId: string;
   groupConfigId: string;
   groupJid: string;
@@ -64,6 +64,33 @@ export function storeMessage(data: {
   aiVisionNote?: string | null;
   timestamp: Date;
 }) {
+  // Re-delivery/fetch ulang membawa identitas pengirim yang lebih baik
+  // (participantAlt/pushName) untuk baris lama yang pengirimnya masih
+  // berupa JID grup — koreksi kolom pengirimnya, isi lain tidak diubah.
+  const isGroupJidSender = (value: string): boolean => /^\d+-\d+$/.test(value.trim());
+  const isNumericSender = (value: string | null | undefined): boolean => /^\d+$/.test((value ?? "").trim());
+  if (data.externalId) {
+    const existing = await db.messageLog
+      .findUnique({
+        where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
+        select: { id: true, senderName: true, senderNumber: true },
+      })
+      .catch(() => null);
+    if (
+      existing &&
+      (isGroupJidSender(existing.senderName ?? "") || isNumericSender(existing.senderName)) &&
+      !isGroupJidSender(data.senderName) &&
+      (data.senderName !== existing.senderName || data.senderNumber !== existing.senderNumber)
+    ) {
+      await db.messageLog
+        .update({
+          where: { id: existing.id },
+          data: { senderName: data.senderName, senderNumber: data.senderNumber },
+        })
+        .catch(() => null);
+    }
+  }
+
   return db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
     create: data,

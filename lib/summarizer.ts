@@ -18,7 +18,7 @@ import { sendViaSession } from "@/lib/whatsapp/send";
 export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: { timestamp: Date; senderName: string; senderNumber?: string; content: string }[]): string {
   if (!rows.length) {
     const lines = (fallbackMessages ?? []).map(
-      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${displaySenderName(m.senderName, m.senderNumber)}*: ${m.content.slice(0, 200)}`,
+      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${displaySenderName(m.senderName, m.senderNumber, groupName)}*: ${m.content.slice(0, 200)}`,
     );
     return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan yang diperoleh:\n${lines.join("\n") || "- (tidak ada pesan)"}`;
   }

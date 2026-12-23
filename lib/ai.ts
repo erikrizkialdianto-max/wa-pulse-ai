@@ -76,7 +76,7 @@ export async function summarizeStructured(params: {
         const media = m.mediaUrl ? " (ada lampiran)" : "";
         return `  ${time} ${m.content}${vision}${media}`;
       });
-      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber)}:\n${lines.join("\n")}`;
+      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber, params.groupName)}:\n${lines.join("\n")}`;
     })
     .join("\n\n");
 
@@ -139,7 +139,7 @@ export async function summarizeFreeText(params: {
         const vision = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
         return `  ${time} ${m.content}${vision}`;
       });
-      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber)}:\n${lines.join("\n")}`;
+      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber, params.groupName)}:\n${lines.join("\n")}`;
     })
     .join("\n\n");
 
@@ -192,11 +192,12 @@ export interface ConclusionContextMessage {
 export function buildConclusionContext(
   rows: SummaryRow[],
   messages: ConclusionContextMessage[],
+  groupName?: string,
 ): string {
   const messageLines = messages.map((m) => {
     const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
     const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
-    return `- ${time} ${displaySenderName(m.senderName, m.senderNumber)}: ${m.content.slice(0, 300)}${note}`;
+    return `- ${time} ${displaySenderName(m.senderName, m.senderNumber, groupName)}: ${m.content.slice(0, 300)}${note}`;
   });
   return [
     "Data terstruktur hasil ekstraksi:",
@@ -215,7 +216,7 @@ export async function concludeFromRows(params: {
 }): Promise<string> {
   const cfg = await getSettings();
   const instruction = `${params.prompt}\n\nTulis kesimpulan dalam Bahasa Indonesia berdasarkan HANYA data berikut (baris terstruktur dan pesan percakapan sumbernya). Bila data tidak memuat jawaban, nyatakan terus terang. Langsung ke isi, tanpa pendahuluan.`;
-  const context = buildConclusionContext(params.rows, params.contextMessages ?? []);
+  const context = buildConclusionContext(params.rows, params.contextMessages ?? [], params.groupName);
 
   if (cfg.aiProvider === "openrouter") {
     if (!cfg.openRouterApiKey) throw new Error("OPENROUTER_API_KEY belum diatur di Settings.");

@@ -20,6 +20,15 @@ describe("displaySenderName (unit)", () => {
     expect(displaySenderName("", "")).toBe("Anggota grup");
     expect(displaySenderName(undefined, undefined)).toBe("Anggota grup");
   });
+
+  it("shows the group name instead of a new-format group id (120363...)", () => {
+    expect(displaySenderName("120363186028575149", "120363186028575149", "Jualbeli Motor")).toBe(
+      "Jualbeli Motor",
+    );
+    expect(displaySenderName("6281357675049-1535704102", "", "Jualbeli Motor")).toBe("Jualbeli Motor");
+    // nomor anggota asli tetap ditampilkan apa adanya
+    expect(displaySenderName("", "6285175019595", "Jualbeli Motor")).toBe("6285175019595");
+  });
 });
 
 describe("parseSummaryArray wrapped objects (unit)", () => {

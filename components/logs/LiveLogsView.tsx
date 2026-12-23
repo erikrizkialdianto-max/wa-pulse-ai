@@ -32,6 +32,12 @@ function TypeBadge({ type }: { type: MessageType }) {
   return <Badge variant={variant}>{type}</Badge>;
 }
 
+/** ID grup (format lama 628xxx-... atau baru 120363...) — tampilkan nama grupnya, bukan ID. */
+function isGroupIdLike(value: string | null | undefined): boolean {
+  const v = (value ?? "").trim();
+  return /^\d+-\d+$/.test(v) || /^120363\d+$/.test(v) || /@g\.us$/.test(v);
+}
+
 export function LiveLogsView() {
   const [messages, setMessages] = useState<MessageLogRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -165,10 +171,12 @@ export function LiveLogsView() {
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{m.senderName}</p>
-                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{m.senderNumber}</span>
+                    <p className="text-sm font-medium">{isGroupIdLike(m.senderName) ? (groupOptions.find((g) => g.jid === m.groupJid)?.name ?? "Anggota grup") : m.senderName}</p>
+                    {!isGroupIdLike(m.senderNumber) && m.senderNumber !== m.senderName && (
+                      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{m.senderNumber}</span>
+                    )}
                     <TypeBadge type={m.messageType} />
-                    <Badge variant="outline">{groupOptions.find((g) => g.jid === m.groupJid)?.name ?? m.groupJid}</Badge>
+                    <Badge variant="outline">{groupOptions.find((g) => g.jid === m.groupJid)?.name ?? "Grup"}</Badge>
                     {!m.isSummarized && <Badge variant="amber">Belum dirangkum</Badge>}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{m.content}</p>
@@ -182,7 +190,7 @@ export function LiveLogsView() {
                     <audio src={m.mediaUrl} controls preload="metadata" className="mt-2 w-full max-w-sm" />
                   )}
                   <p className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {formatDateTime(m.timestamp)} · {m.groupJid}
+                    {formatDateTime(m.timestamp)} · {groupOptions.find((g) => g.jid === m.groupJid)?.name ?? "Grup"}
                   </p>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => setPayloadFor(m)}>Payload</Button>

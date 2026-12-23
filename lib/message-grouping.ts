@@ -63,11 +63,15 @@ export function estimateTokens(messages: Array<{ content: string; aiVisionNote?:
 export function displaySenderName(
   senderName: string | null | undefined,
   senderNumber: string | null | undefined,
+  groupName?: string | null,
 ): string {
-  const looksLikeGroupJid = (value: string): boolean => /^\d+-\d+$/.test(value.trim());
+  // ID grup dua format: lama "628xxx-1535704102", baru "120363..." (@g.us)
+  const looksLikeGroupJid = (value: string): boolean =>
+    /^\d+-\d+$/.test(value.trim()) || /^120363\d+$/.test(value.trim());
+  const fallback = groupName?.trim() ? groupName.trim() : "Anggota grup";
   const name = (senderName ?? "").trim();
   if (name && !looksLikeGroupJid(name)) return name;
   const number = (senderNumber ?? "").trim();
   if (number && !looksLikeGroupJid(number)) return number;
-  return "Anggota grup";
+  return fallback;
 }

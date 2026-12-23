@@ -32,14 +32,14 @@ export function buildChatContext(reports: ChatContextReport[], messages: ChatCon
     const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
     const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
     const prefix = m.groupName ? `${m.groupName} · ` : "";
-    return `- ${time} ${prefix}${displaySenderName(m.senderName, m.senderNumber)}: ${m.content.slice(0, 200)}${note}`;
+    return `- ${time} ${prefix}${displaySenderName(m.senderName, m.senderNumber, m.groupName)}: ${m.content.slice(0, 200)}${note}`;
   });
 
   const relevantLines = relevantMessages.slice(0, 40).map((m) => {
     const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
     const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
     const prefix = m.groupName ? `${m.groupName} · ` : "";
-    return `- ${time} ${prefix}${displaySenderName(m.senderName, m.senderNumber)}: ${m.content.slice(0, 200)}${note}`;
+    return `- ${time} ${prefix}${displaySenderName(m.senderName, m.senderNumber, m.groupName)}: ${m.content.slice(0, 200)}${note}`;
   });
 
   if (!reportBlocks.length && !messageLines.length && !relevantLines.length) {
