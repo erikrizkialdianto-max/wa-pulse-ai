@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { parseSummaryArray } from "@/lib/ai-parse";
+import { displaySenderName } from "@/lib/message-grouping";
 import { getSettings } from "@/lib/settings";
 
 export interface SummaryRow {
@@ -61,7 +62,7 @@ export async function summarizeStructured(params: {
 
   const grouped = new Map<string, typeof params.messages>();
   for (const m of params.messages) {
-    const key = m.senderName || m.senderNumber || "anon";
+    const key = m.senderNumber || m.senderName || "anon";
     const list = grouped.get(key) ?? [];
     list.push(m);
     grouped.set(key, list);
@@ -75,7 +76,7 @@ export async function summarizeStructured(params: {
         const media = m.mediaUrl ? " (ada lampiran)" : "";
         return `  ${time} ${m.content}${vision}${media}`;
       });
-      return `${sender}:\n${lines.join("\n")}`;
+      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber)}:\n${lines.join("\n")}`;
     })
     .join("\n\n");
 
@@ -126,7 +127,7 @@ export async function summarizeFreeText(params: {
 
   const grouped = new Map<string, typeof params.messages>();
   for (const m of params.messages) {
-    const key = m.senderName || m.senderNumber || "anon";
+    const key = m.senderNumber || m.senderName || "anon";
     const list = grouped.get(key) ?? [];
     list.push(m);
     grouped.set(key, list);
@@ -138,7 +139,7 @@ export async function summarizeFreeText(params: {
         const vision = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
         return `  ${time} ${m.content}${vision}`;
       });
-      return `${sender}:\n${lines.join("\n")}`;
+      return `${displaySenderName(msgs[0]?.senderName, msgs[0]?.senderNumber)}:\n${lines.join("\n")}`;
     })
     .join("\n\n");
 
@@ -177,6 +178,7 @@ export function formatRowsForConclusion(rows: SummaryRow[]): string {
  */
 export interface ConclusionContextMessage {
   senderName: string;
+  senderNumber?: string;
   content: string;
   aiVisionNote?: string | null;
   timestamp: Date;
@@ -194,7 +196,7 @@ export function buildConclusionContext(
   const messageLines = messages.map((m) => {
     const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(m.timestamp);
     const note = m.aiVisionNote ? ` [isi media: ${m.aiVisionNote}]` : "";
-    return `- ${time} ${m.senderName}: ${m.content.slice(0, 300)}${note}`;
+    return `- ${time} ${displaySenderName(m.senderName, m.senderNumber)}: ${m.content.slice(0, 300)}${note}`;
   });
   return [
     "Data terstruktur hasil ekstraksi:",
@@ -248,6 +250,7 @@ export async function chatWithContext(params: {
     "Kamu asisten WA-Pulse (pemantau grup WhatsApp + perangkum AI).",
     "Jawab HANYA dari konteks data aplikasi berikut; bila jawaban tidak ada di data, katakan terus terang tidak ditemukan di data — jangan mengarang.",
     "Pengirim pesan di sebuah grup otomatis adalah ANGGOTA grup itu. Bila nama yang ditanyakan muncul sebagai pengirim pesan di grup, jawab YA dia anggota grup tersebut, sebutkan buktinya (waktu dan isi pesannya). Jangan memperdebatkan definisi keanggotaan dari data.",
+    "Pertanyaan singkat satu kata/frasa (mis. nama produk/model) biasanya menanyakan ISI pesan, bukan nama pengirim — cari frasa itu di isi pesan dan laporan (terutama bagian PESAN RELEVAN bila ada) dan jawab dengan listing/bukti yang ditemukan; jangan menyimpulkan hanya dari daftar nama pengirim.",
     "Bahasa Indonesia, ringkas dan jelas, sebutkan nama/waktu bila relevan.",
     "Jawab dengan bahasa natural seperti orang ngobrol biasa — JANGAN pakai markdown (tanpa **tebal**, tanpa heading #, tanpa daftar berformat kaku), tanpa simbol berlebihan. Cukup kalimat biasa yang enak dibaca.",
     params.groupName ? `Konteks khusus grup: ${params.groupName}` : "Konteks semua grup terpantau.",

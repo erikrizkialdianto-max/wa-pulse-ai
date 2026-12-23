@@ -70,3 +70,20 @@ export function storeMessage(data: {
     update: {},
   });
 }
+
+/** Cari pesan yang cocok kata kunci (isi/catatan vision) untuk konteks chatbot. */
+export function searchMessagesByTerms(terms: string[], groupJid?: string, take = 30) {
+  if (!terms.length) return Promise.resolve([]);
+  return db.messageLog.findMany({
+    where: {
+      ...(groupJid ? { groupJid } : {}),
+      OR: terms.flatMap((term) => [
+        { content: { contains: term, mode: "insensitive" } },
+        { aiVisionNote: { contains: term, mode: "insensitive" } },
+      ]),
+    },
+    orderBy: { timestamp: "desc" },
+    take,
+    include: { groupConfig: { select: { groupName: true } } },
+  });
+}

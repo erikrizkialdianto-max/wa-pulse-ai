@@ -210,14 +210,17 @@ async function storeMessage(msg: any): Promise<boolean> {
   }
 
   const finalContent = content.trim() || aiVisionNote || `[media ${detected.type.toLowerCase()} tanpa teks]`;
-  const senderNumber = (key.participant || key.remoteJid || "").split("@")[0].split(":")[0];
+  const participantJid = key.participantAlt || key.participant || "";
+  const participantNumber = participantJid.split("@")[0].split(":")[0];
+  const senderNumber = participantNumber || (jid.endsWith("@g.us") ? "" : jid.split("@")[0].split(":")[0]);
+  const senderName = msg.pushName || senderNumber || "Anggota grup";
   await storeMessageRecord({
     sessionId: session.id,
     groupConfigId: group.id,
     groupJid: jid,
     externalId: msg.key.id,
     senderNumber,
-    senderName: msg.pushName || senderNumber,
+    senderName,
     messageType: detected.type,
     content: finalContent,
     mediaUrl,

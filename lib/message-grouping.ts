@@ -53,3 +53,21 @@ export function estimateTokens(messages: Array<{ content: string; aiVisionNote?:
   const chars = messages.reduce((sum, m) => sum + m.content.length + (m.aiVisionNote?.length ?? 0), 0);
   return Math.ceil(chars / 4);
 }
+
+/**
+ * Label pengirim yang aman tampil: nama asli bila ada; nomor pengirim
+ * bila tidak ada nama; tetapi JID grup (format "12345-67890") tidak
+ * pernah ditampilkan sebagai pengirim — pesan lama hasil history-sync
+ * yang pengirimnya tidak tercatat ditampilkan sebagai "Anggota grup".
+ */
+export function displaySenderName(
+  senderName: string | null | undefined,
+  senderNumber: string | null | undefined,
+): string {
+  const looksLikeGroupJid = (value: string): boolean => /^\d+-\d+$/.test(value.trim());
+  const name = (senderName ?? "").trim();
+  if (name && !looksLikeGroupJid(name)) return name;
+  const number = (senderNumber ?? "").trim();
+  if (number && !looksLikeGroupJid(number)) return number;
+  return "Anggota grup";
+}

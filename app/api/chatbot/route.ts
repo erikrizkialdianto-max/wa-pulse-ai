@@ -5,7 +5,7 @@ import { requireApiAuth } from "@/lib/auth";
 import { buildChatContext } from "@/lib/chatbot-context";
 import { checkRateLimit, clientIp, recordAttempt } from "@/lib/rate-limit";
 import { findGroupWithSession } from "@/lib/repositories/groups";
-import { listRecentMessages } from "@/lib/repositories/messages";
+import { listRecentMessages, searchMessagesByTerms } from "@/lib/repositories/messages";
 import { listReports } from "@/lib/repositories/reports";
 
 const schema = z.object({
@@ -50,9 +50,23 @@ export async function POST(req: Request) {
     }
   }
 
-  const [reports, recent] = await Promise.all([
+  const lastUserMessage =
+    [...parsed.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const stopWords = new Set([
+    "apa", "yang", "dan", "ada", "siapa", "itu", "ini", "untuk", "dari", "dengan",
+    "atau", "juga", "saya", "kamu", "dia", "mereka", "grup", "pesan", "the", "is",
+    "are", "what", "who", "when", "where", "does", "did", "tell", "tentang",
+  ]);
+  const searchTerms = [
+    ...new Set(lastUserMessage.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []),
+  ]
+    .filter((term) => !stopWords.has(term))
+    .slice(0, 6);
+
+  const [reports, recent, relevant] = await Promise.all([
     listReports({ groupId: parsed.data.groupId }, 5),
     listRecentMessages(40, groupJid),
+    searchMessagesByTerms(searchTerms, groupJid, 30).catch(() => []),
   ]);
 
   const contextText = buildChatContext(
@@ -65,6 +79,15 @@ export async function POST(req: Request) {
     [...recent].reverse().map((m) => ({
       groupName: m.groupConfig?.groupName,
       senderName: m.senderName,
+      senderNumber: m.senderNumber,
+      content: m.content,
+      aiVisionNote: m.aiVisionNote,
+      timestamp: m.timestamp,
+    })),
+    relevant.map((m) => ({
+      groupName: m.groupConfig?.groupName,
+      senderName: m.senderName,
+      senderNumber: m.senderNumber,
       content: m.content,
       aiVisionNote: m.aiVisionNote,
       timestamp: m.timestamp,

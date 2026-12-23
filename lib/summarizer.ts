@@ -1,6 +1,6 @@
 import type { SummaryRow } from "@/lib/ai";
-import { concludeFromRows, summarizeStructured } from "@/lib/ai";
-import { estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
+import { concludeFromRows, summarizeFreeText, summarizeStructured } from "@/lib/ai";
+import { displaySenderName, estimateTokens, mergeConsecutiveMessages } from "@/lib/message-grouping";
 import { findGroupWithSession, updateGroup } from "@/lib/repositories/groups";
 import { listUnsummarized, markSummarized } from "@/lib/repositories/messages";
 import { createReport, markReportSent, setReportConclusion } from "@/lib/repositories/reports";
@@ -15,10 +15,10 @@ import { normalizeRecipient } from "@/lib/phone";
 import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
 
-export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: { timestamp: Date; senderName: string; content: string }[]): string {
+export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: { timestamp: Date; senderName: string; senderNumber?: string; content: string }[]): string {
   if (!rows.length) {
     const lines = (fallbackMessages ?? []).map(
-      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${m.senderName}*: ${m.content.slice(0, 200)}`,
+      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${displaySenderName(m.senderName, m.senderNumber)}*: ${m.content.slice(0, 200)}`,
     );
     return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan yang diperoleh:\n${lines.join("\n") || "- (tidak ada pesan)"}`;
   }
@@ -69,7 +69,15 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
 
   const periodStart = messages[0].timestamp;
   const periodEnd = messages[messages.length - 1].timestamp;
-  const markdown = rowsToMarkdown(rows, group.groupName, messages);
+  let markdown = rowsToMarkdown(rows, group.groupName, messages);
+  if (!rows.length) {
+    // Ekstraksi terstruktur kosong (mis. obrolan kasual tanpa unit/harga):
+    // pakai ringkasan teks bebas dari prompt master, bukan daftar mentah.
+    const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
+    if (freeText.trim()) {
+      markdown = `🛵 *Ringkasan ${group.groupName}*\n\n${freeText.trim()}`;
+    }
+  }
 
   const destination = resolveReportDestination(group.targetRecipient, group.session.phoneNumber, group.groupJid);
 
