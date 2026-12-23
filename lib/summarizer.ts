@@ -15,17 +15,69 @@ import { normalizeRecipient } from "@/lib/phone";
 import { getSettings } from "@/lib/settings";
 import { sendViaSession } from "@/lib/whatsapp/send";
 
-export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: { timestamp: Date; senderName: string; senderNumber?: string; content: string }[]): string {
-  if (!rows.length) {
-    const lines = (fallbackMessages ?? []).map(
-      (m) => `- ${m.timestamp.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} *${displaySenderName(m.senderName, m.senderNumber, groupName)}*: ${m.content.slice(0, 200)}`,
-    );
-    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan yang diperoleh:\n${lines.join("\n") || "- (tidak ada pesan)"}`;
+type ReportSourceMessage = { timestamp: Date; senderName: string; senderNumber?: string; content: string };
+
+/**
+ * Petakan hasil ringkasan ke kelompok-kelompok kecil per penjual
+ * (urutan kemunculan pertama dipertahankan) dan kaitkan tiap kelompok
+ * dengan pesan sumbernya, agar sumber mudah dikumpulkan per kelompok.
+ */
+export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMessages?: ReportSourceMessage[]): string {
+  const timeLabel = (d: Date): string => d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  const normKey = (v: string): string => v.trim().toLowerCase();
+
+  // Sumber per pengirim: kunci label tampil, nama asli, dan nomor.
+  const sourcesBySender = new Map<string, ReportSourceMessage[]>();
+  for (const m of fallbackMessages ?? []) {
+    const label = displaySenderName(m.senderName, m.senderNumber, groupName);
+    for (const key of new Set([normKey(label), normKey(m.senderName ?? ""), normKey(m.senderNumber ?? "")])) {
+      if (!key) continue;
+      const list = sourcesBySender.get(key) ?? [];
+      if (!list.includes(m)) list.push(m);
+      sourcesBySender.set(key, list);
+    }
   }
-  const body = rows
-    .map((r) => `| ${r.waktu} | ${r.penjual} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media} |`)
-    .join("\n");
-  return `🛵 *Ringkasan ${groupName}*\n\n| Waktu | Penjual | Unit & Spesifikasi | Harga | Media |\n|---|---|---|---|---|\n${body}`;
+
+  if (!rows.length) {
+    // Fallback: kelompokkan pesan sumber per pengirim, bukan daftar datar.
+    const bySender = new Map<string, ReportSourceMessage[]>();
+    const labels = new Map<string, string>();
+    for (const m of fallbackMessages ?? []) {
+      const label = displaySenderName(m.senderName, m.senderNumber, groupName);
+      const key = normKey(label);
+      labels.set(key, label);
+      const list = bySender.get(key) ?? [];
+      list.push(m);
+      bySender.set(key, list);
+    }
+    const sections = [...bySender.entries()].map(([key, msgs], i) => {
+      const lines = msgs.map((m) => `- ${timeLabel(m.timestamp)}: ${m.content.slice(0, 200)}`);
+      return `*Kelompok ${i + 1} — ${labels.get(key)}* (${msgs.length} pesan)\n${lines.join("\n")}`;
+    });
+    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan per pengirim:\n\n${sections.join("\n\n") || "- (tidak ada pesan)"}`;
+  }
+
+  // Kelompokkan baris per penjual, pertahankan urutan pertama muncul.
+  const clusters = new Map<string, { label: string; rows: SummaryRow[] }>();
+  for (const r of rows) {
+    const key = normKey(r.penjual) || "tidak diketahui";
+    const cluster = clusters.get(key) ?? { label: r.penjual?.trim() || "Tidak diketahui", rows: [] };
+    cluster.rows.push(r);
+    clusters.set(key, cluster);
+  }
+
+  const sections = [...clusters.entries()].map(([key, cluster], i) => {
+    const table = cluster.rows
+      .map((r) => `| ${r.waktu} | ${r.item} — ${r.spesifikasi} | ${r.harga} | ${r.media} |`)
+      .join("\n");
+    const sources = (sourcesBySender.get(key) ?? []).slice(0, 5);
+    const sourceBlock = sources.length
+      ? `\nSumber (${(sourcesBySender.get(key) ?? []).length} pesan):\n${sources.map((m) => `- ${timeLabel(m.timestamp)}: ${m.content.slice(0, 120)}`).join("\n")}`
+      : "";
+    return `*Kelompok ${i + 1} — ${cluster.label}* (${cluster.rows.length} unit)\n| Waktu | Unit & Spesifikasi | Harga | Media |\n|---|---|---|---|\n${table}${sourceBlock}`;
+  });
+
+  return `🛵 *Ringkasan ${groupName}*\n\n${sections.join("\n\n")}`;
 }
 
 /**
