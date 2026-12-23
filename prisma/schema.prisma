@@ -127,48 +127,6 @@ model SummaryReport {
 
 /// Job AI yang idempoten (ringkasan/kesimpulan): status, percobaan ulang,
 /// dan provenans tiap pemrosesan. Hasil gagal tidak menghapus pesan sumber.
-/// Chunk teks untuk retrieval lokal (/aiapp hybrid): satu pesan = satu chunk;
-/// laporan = per kelompok penjual. Embedding fase-2 (null = TF-IDF saja).
-model AiChunk {
-  id           String    @id @default(cuid())
-  sourceType   String
-  sourceId     String
-  reportId     String?
-  groupId      String?
-  groupJid     String
-  senderLabel  String    @default("")
-  timestamp    DateTime?
-  text         String    @db.Text
-  searchText   String    @db.Text
-  embedding    Float[]
-  contentHash  String
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-
-  @@unique([sourceType, sourceId])
-  @@index([groupJid, timestamp])
-  @@index([reportId])
-}
-
-/// Jejak audit tanya-jawab lokal (/aiapp hybrid), padanan audit_event onprem-ai.
-model AiAuditEvent {
-  id           String    @id @default(cuid())
-  ts           DateTime  @default(now())
-  channel      String
-  actor        String    @default("dashboard")
-  question     String    @db.Text
-  questionHash String
-  outcome      String
-  reason       String?
-  sourceIds    String[]  @default([])
-  topScore     Float?
-  mode         String    @default("extractive")
-  latencyMs    Int?
-
-  @@index([ts])
-  @@index([outcome])
-}
-
 model AiJob {
   id              String    @id @default(cuid())
   kind            String
@@ -238,7 +196,6 @@ model SystemSetting {
   autoRejectCalls       Boolean  @default(true)
   authStateBackend      String   @default("folder")
   apiKeyHash            String?
-  apiKeyScope           String      @default("full")
   globalWebhookUrl      String?
   webhookSecret         String?  @db.Text
   webhookEvents         String[] @default(["message"])

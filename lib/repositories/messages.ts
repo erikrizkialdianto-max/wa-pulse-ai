@@ -1,4 +1,3 @@
-import { indexMessageRecord } from "@/lib/ai-index";
 import { sha256Hex } from "@/lib/ai-meta";
 import { db } from "@/lib/db";
 
@@ -93,16 +92,11 @@ export async function storeMessage(data: {
     }
   }
 
-  const saved = await db.messageLog.upsert({
+  return db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
     create: { ...data, contentHash: sha256Hex(data.content) },
     update: {},
   });
-  // Indeks retrieval lokal (/aiapp hybrid): kegagalan indeks tidak menggagalkan penyimpanan pesan.
-  if (saved.groupConfigId) {
-    await indexMessageRecord(saved).catch(() => null);
-  }
-  return saved;
 }
 
 /**

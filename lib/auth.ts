@@ -21,17 +21,9 @@ function cookieValue(req: Request, name: string): string | null {
 
 let qrCache: { at: number; connected: boolean } | null = null;
 
-export type ApiScope = "full" | "chat";
-
-/**
- * Cakupan pemanggil (/aiapp hybrid): admin dashboard (cookie/QR) dan
- * API_KEY env = "full"; API key dari Settings mengikuti kolom
- * apiKeyScope — "chat" hanya boleh tanya-jawab, "full" semua route lama.
- * Kunci lama tanpa scope diperlakukan "full" (kompatibilitas).
- */
-export async function getApiScope(req: Request): Promise<ApiScope | null> {
+export async function isApiAuthorized(req: Request): Promise<boolean> {
   const cookie = cookieValue(req, "wa_token");
-  if (cookie && timingSafe(cookie, dashboardToken())) return "full";
+  if (cookie && timingSafe(cookie, dashboardToken())) return true;
 
   // Login QR: sesi bridge yang terhubung (WORKING) diterima sebagai bukti
   // login yang sama dengan gerbang di layout — agar dashboard tanpa cookie
@@ -42,25 +34,15 @@ export async function getApiScope(req: Request): Promise<ApiScope | null> {
     const connected = (await getQrGateState()).state === "connected";
     qrCache = { at: now, connected };
   }
-  if (qrCache.connected) return "full";
+  if (qrCache.connected) return true;
 
   const apiKey = req.headers.get("x-api-key");
   if (apiKey) {
-    if (process.env.API_KEY && timingSafe(apiKey, process.env.API_KEY)) return "full";
-    const setting = await db.systemSetting.findUnique({
-      where: { id: 1 },
-      select: { apiKeyHash: true, apiKeyScope: true },
-    });
-    if (setting?.apiKeyHash && timingSafe(sha256Hex(apiKey), setting.apiKeyHash)) {
-      return setting.apiKeyScope === "chat" ? "chat" : "full";
-    }
+    if (process.env.API_KEY && timingSafe(apiKey, process.env.API_KEY)) return true;
+    const setting = await db.systemSetting.findUnique({ where: { id: 1 }, select: { apiKeyHash: true } });
+    if (setting?.apiKeyHash && timingSafe(sha256Hex(apiKey), setting.apiKeyHash)) return true;
   }
-  return null;
-}
-
-export async function isApiAuthorized(req: Request): Promise<boolean> {
-  // Route lama = khusus "full"; kunci "chat" hanya diterima route chatbot.
-  return (await getApiScope(req)) === "full";
+  return false;
 }
 
 export async function requireApiAuth(req: Request): Promise<Response | null> {
