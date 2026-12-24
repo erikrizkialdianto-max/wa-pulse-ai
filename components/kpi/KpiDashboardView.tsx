@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type KpiSyncRecordRow } from "@/types/whatsapp";
@@ -37,7 +37,7 @@ export function KpiDashboardView() {
     }
   };
 
-  const loadRecords = useCallback(async () => {
+  const loadRecords = async () => {
     try {
       const data = await apiFetch<{ records: KpiSyncRecordRow[] }>("/api/kpi-sync");
       setRecords(data.records);
@@ -47,43 +47,31 @@ export function KpiDashboardView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     loadRecords();
-  }, [loadRecords]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const periodes = useMemo(
-    () => [...new Set(records.map((r) => r.periode))].sort().reverse(),
-    [records],
+  const periodes = [...new Set(records.map((r) => r.periode))].sort().reverse();
+
+  const perusahaanOptions = [...new Set(records.map((r) => r.perusahaan).filter(Boolean))].sort();
+
+  const visible = records.filter(
+    (r) => (!periode || r.periode === periode) && (!perusahaan || r.perusahaan === perusahaan),
   );
 
-  const perusahaanOptions = useMemo(
-    () => [...new Set(records.map((r) => r.perusahaan).filter(Boolean))].sort(),
-    [records],
-  );
+  const syncTimes = visible.map((r) => new Date(r.updatedAt).getTime()).filter((t) => Number.isFinite(t));
+  const lastSyncAt = syncTimes.length ? new Date(Math.max(...syncTimes)) : null;
 
-  const visible = useMemo(
-    () => records.filter(
-      (r) => (!periode || r.periode === periode) && (!perusahaan || r.perusahaan === perusahaan),
-    ),
-    [records, periode, perusahaan],
-  );
-
-  const lastSyncAt = useMemo(() => {
-    const times = visible.map((r) => new Date(r.updatedAt).getTime()).filter((t) => Number.isFinite(t));
-    return times.length ? new Date(Math.max(...times)) : null;
-  }, [visible]);
-
-  const summary = useMemo(() => {
-    const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
-    return {
-      total: visible.length,
-      avgKpi: avg(visible.map((r) => r.rataRataKpiHarian)),
-      avgFinal: avg(visible.map((r) => r.skorKpiFinal)),
-      pending: visible.filter((r) => r.statusApproval === "pending").length,
-    };
-  }, [visible]);
+  const avgOf = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
+  const summary = {
+    total: visible.length,
+    avgKpi: avgOf(visible.map((r) => r.rataRataKpiHarian)),
+    avgFinal: avgOf(visible.map((r) => r.skorKpiFinal)),
+    pending: visible.filter((r) => r.statusApproval === "pending").length,
+  };
 
   return (
     <div className="space-y-6">
