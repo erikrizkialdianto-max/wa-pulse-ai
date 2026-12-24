@@ -92,9 +92,16 @@ export function KpiDashboardView() {
               <option key={p} value={p}>{p}</option>
             ))}
           </select>
-          <Button onClick={syncFromCakrahr} disabled={syncing}>
-            {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />} {syncing ? "Menyinkron…" : "Sync dari CakraHR"}
-          </Button>
+          <div className="flex flex-col items-end gap-1">
+            <Button onClick={syncFromCakrahr} disabled={syncing}>
+              {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />} {syncing ? "Menyinkron…" : "Sync dari CakraHR"}
+            </Button>
+            <span className="text-[11px] tabular-nums text-muted-foreground">
+              {lastSyncAt
+                ? `Terakhir disinkron: ${lastSyncAt.toLocaleString("id-ID")}`
+                : "Belum pernah disinkron"}
+            </span>
+          </div>
           <select
             value={periode}
             onChange={(e) => setPeriode(e.target.value)}
@@ -112,8 +119,8 @@ export function KpiDashboardView() {
       {lastSyncAt && Date.now() - lastSyncAt.getTime() > 36 * 3_600_000 && (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
           Data terakhir disinkron {lastSyncAt.toLocaleString("id-ID")} dari CakraHR. Angka di bawah bisa
-          tertinggal dari kondisi live CakraHR — jalankan push KPI dari CakraHR (Reports → KPI Sync)
-          untuk memperbarui.
+          tertinggal dari kondisi live CakraHR — klik Sync dari CakraHR untuk
+          memperbarui.
         </p>
       )}
 
