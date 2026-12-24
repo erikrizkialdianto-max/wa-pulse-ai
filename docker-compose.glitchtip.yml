@@ -1,0 +1,43 @@
+# GlitchTip lokal (kompatibel Sentry) untuk WaPulse — 100% di mesin ini.
+# Prasyarat: Docker Desktop terpasang. Jalankan: docker compose -f docker-compose.glitchtip.yml up -d
+# Ganti SECRET_KEY dan password di bawah sebelum dipakai. Port host 8001
+# dipilih agar tidak bentrok dengan CakraHR (8000).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: glitchtip
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: glitchtip-local
+    volumes:
+      - glitchtip-pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+
+  web:
+    image: glitchtip/glitchtip:latest
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      SECRET_KEY: ganti-dengan-string-acak-panjang
+      DATABASE_URL: postgres://glitchtip:glitchtip-local@postgres:5432/glitchtip
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8001:8000"
+    command: ./manage.py migrate && ./manage.py runserver 0.0.0.0:8000
+
+  worker:
+    image: glitchtip/glitchtip:latest
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      SECRET_KEY: ganti-dengan-string-acak-panjang
+      DATABASE_URL: postgres://glitchtip:glitchtip-local@postgres:5432/glitchtip
+      REDIS_URL: redis://redis:6379/0
+    command: ./manage.py run_worker
+
+volumes:
+  glitchtip-pgdata:

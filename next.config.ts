@@ -1,4 +1,16 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
+
+// Origin tracker eror (GlitchTip lokal) untuk CSP connect-src bila DSN terisi.
+const sentryOrigin = (() => {
+  try {
+    return process.env.NEXT_PUBLIC_SENTRY_DSN
+      ? new URL(process.env.NEXT_PUBLIC_SENTRY_DSN).origin
+      : "";
+  } catch {
+    return "";
+  }
+})();
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
@@ -44,7 +56,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
               "font-src 'self' data:",
-              "connect-src 'self'",
+              `connect-src 'self'${sentryOrigin ? ` ${sentryOrigin}` : ""}`,
               "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self'",
@@ -57,4 +69,8 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withSentryConfig(nextConfig, {
+  // Source maps hanya diunggah bila SENTRY_AUTH_TOKEN + org/project tersedia
+  // (GlitchTip lokal umumnya tanpa unggahan sourcemap dari build ini).
+  silent: true,
+});
