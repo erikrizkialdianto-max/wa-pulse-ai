@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Copy, KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type SessionPublic } from "@/types/whatsapp";
@@ -88,7 +88,7 @@ export function WebhookSettingsView() {
   const [providerSearch, setProviderSearch] = useState("");
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, { url: string; groupOnly: boolean }>>({});
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const [s, sess] = await Promise.all([
         apiFetch<{ settings: SettingsShape }>("/api/settings"),
@@ -125,9 +125,53 @@ export function WebhookSettingsView() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal memuat pengaturan");
     }
-  };
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      apiFetch<{ settings: SettingsShape }>("/api/settings"),
+      apiFetch<{ sessions: SessionPublic[] }>("/api/sessions"),
+    ])
+      .then(async ([s, sess]) => {
+        if (!alive) return;
+        setSettings(s.settings);
+        setAiProvider(s.settings.aiProvider ?? "gemini");
+        setAiBaseUrl(s.settings.aiBaseUrl ?? "");
+        const derivedPreset =
+          (s.settings.aiProvider ?? "gemini") === "gemini"
+            ? AI_PROVIDERS.find((pr) => pr.id === "gemini")
+            : AI_PROVIDERS.find((pr) => pr.provider === "openrouter" && pr.baseUrl === (s.settings.aiBaseUrl ?? "")) ??
+              AI_PROVIDERS.find((pr) => pr.id === "openrouter");
+        if (derivedPreset) setSelectedProviderId(derivedPreset.id);
+        setGeminiModel(s.settings.geminiModel ?? "");
+        setOpenRouterModel(s.settings.openRouterModel ?? "");
+        try {
+          const u = await apiFetch<AiUsageShape>("/api/settings/ai-usage");
+          if (alive) setAiUsage(u);
+        } catch {
+          if (alive) setAiUsage(null);
+        }
+        if (!alive) return;
+        setUrl(s.settings.globalWebhookUrl ?? "");
+        setEvents(s.settings.webhookEvents?.length ? s.settings.webhookEvents : ["message"]);
+        setSessions(sess.sessions);
+        const drafts: Record<string, { url: string; groupOnly: boolean }> = {};
+        for (const item of sess.sessions) {
+          drafts[item.id] = {
+            url: item.webhookUrl ?? "",
+            groupOnly: (item.webhookEvents ?? []).includes("group.only"),
+          };
+        }
+        setSessionDrafts(drafts);
+      })
+      .catch((e) => {
+        if (alive) toast.error(e instanceof Error ? e.message : "Gagal memuat pengaturan");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const saveGlobal = async () => {
     setSaving(true);

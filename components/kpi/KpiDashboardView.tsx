@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Gauge } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type KpiSyncRecordRow } from "@/types/whatsapp";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export function KpiDashboardView() {
@@ -12,50 +13,65 @@ export function KpiDashboardView() {
   const [loading, setLoading] = useState(true);
   const [periode, setPeriode] = useState<string>("");
   const [perusahaan, setPerusahaan] = useState<string>("");
+  const [syncing, setSyncing] = useState(false);
+
+  const syncFromCakrahr = async () => {
+    const targetPeriode = periode || periodes[0] || new Date().toISOString().slice(0, 7);
+    setSyncing(true);
+    try {
+      const data = await apiFetch<{ ok: boolean; results?: Array<{ ok: boolean; written?: number }> }>(
+        "/api/kpi-sync/trigger",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ periode: targetPeriode }),
+        },
+      );
+      const written = (data.results ?? []).reduce((acc, r) => acc + (r.ok ? (r.written ?? 0) : 0), 0);
+      toast.success(`Sinkron KPI ${targetPeriode} selesai — ${written} record diperbarui`);
+      await loadRecords();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Sinkron dari CakraHR gagal");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const loadRecords = async () => {
+    try {
+      const data = await apiFetch<{ records: KpiSyncRecordRow[] }>("/api/kpi-sync");
+      setRecords(data.records);
+      setPeriode((prev) => prev || data.records[0]?.periode || "");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal memuat data KPI");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    let alive = true;
-    apiFetch<{ records: KpiSyncRecordRow[] }>("/api/kpi-sync")
-      .then((data) => {
-        if (!alive) return;
-        setRecords(data.records);
-        setPeriode(data.records[0]?.periode ?? "");
-      })
-      .catch((e) => {
-        if (alive) toast.error(e instanceof Error ? e.message : "Gagal memuat data KPI");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => { alive = false; };
+    loadRecords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const periodes = useMemo(
-    () => [...new Set(records.map((r) => r.periode))].sort().reverse(),
-    [records],
+  const periodes = [...new Set(records.map((r) => r.periode))].sort().reverse();
+
+  const perusahaanOptions = [...new Set(records.map((r) => r.perusahaan).filter(Boolean))].sort();
+
+  const visible = records.filter(
+    (r) => (!periode || r.periode === periode) && (!perusahaan || r.perusahaan === perusahaan),
   );
 
-  const perusahaanOptions = useMemo(
-    () => [...new Set(records.map((r) => r.perusahaan).filter(Boolean))].sort(),
-    [records],
-  );
+  const syncTimes = visible.map((r) => new Date(r.updatedAt).getTime()).filter((t) => Number.isFinite(t));
+  const lastSyncAt = syncTimes.length ? new Date(Math.max(...syncTimes)) : null;
 
-  const visible = useMemo(
-    () => records.filter(
-      (r) => (!periode || r.periode === periode) && (!perusahaan || r.perusahaan === perusahaan),
-    ),
-    [records, periode, perusahaan],
-  );
-
-  const summary = useMemo(() => {
-    const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
-    return {
-      total: visible.length,
-      avgKpi: avg(visible.map((r) => r.rataRataKpiHarian)),
-      avgFinal: avg(visible.map((r) => r.skorKpiFinal)),
-      pending: visible.filter((r) => r.statusApproval === "pending").length,
-    };
-  }, [visible]);
+  const avgOf = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
+  const summary = {
+    total: visible.length,
+    avgKpi: avgOf(visible.map((r) => r.rataRataKpiHarian)),
+    avgFinal: avgOf(visible.map((r) => r.skorKpiFinal)),
+    pending: visible.filter((r) => r.statusApproval === "pending").length,
+  };
 
   return (
     <div className="space-y-6">
@@ -76,6 +92,9 @@ export function KpiDashboardView() {
               <option key={p} value={p}>{p}</option>
             ))}
           </select>
+          <Button onClick={syncFromCakrahr} disabled={syncing}>
+            {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />} {syncing ? "Menyinkron…" : "Sync dari CakraHR"}
+          </Button>
           <select
             value={periode}
             onChange={(e) => setPeriode(e.target.value)}
@@ -89,6 +108,14 @@ export function KpiDashboardView() {
           </select>
         </div>
       </div>
+
+      {lastSyncAt && Date.now() - lastSyncAt.getTime() > 36 * 3_600_000 && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
+          Data terakhir disinkron {lastSyncAt.toLocaleString("id-ID")} dari CakraHR. Angka di bawah bisa
+          tertinggal dari kondisi live CakraHR — jalankan push KPI dari CakraHR (Reports → KPI Sync)
+          untuk memperbarui.
+        </p>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -126,6 +153,7 @@ export function KpiDashboardView() {
                     <th className="px-4 py-3 font-semibold">NIK</th>
                     <th className="px-4 py-3 font-semibold">Nama</th>
                     <th className="px-4 py-3 font-semibold">Perusahaan</th>
+                    <th className="px-4 py-3 font-semibold">Periode</th>
                     <th className="px-4 py-3 text-right font-semibold">Hadir</th>
                     <th className="px-4 py-3 text-right font-semibold">Dinas Luar</th>
                     <th className="px-4 py-3 text-right font-semibold">Terlambat (mnt)</th>
@@ -140,6 +168,7 @@ export function KpiDashboardView() {
                       <td className="px-4 py-2.5 font-mono tabular-nums">{r.nik}</td>
                       <td className="px-4 py-2.5 font-medium">{r.nama}</td>
                       <td className="px-4 py-2.5 text-muted-foreground">{r.perusahaan || "—"}</td>
+                      <td className="px-4 py-2.5 font-mono tabular-nums">{r.periode}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.hariKerjaHadir}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.hariDinasLuar}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.totalMenitTerlambat}</td>
