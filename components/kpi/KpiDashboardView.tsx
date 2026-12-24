@@ -1,42 +1,57 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Gauge } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type KpiSyncRecordRow } from "@/types/whatsapp";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-
-/** Kesegaran record sinkronisasi: sinkron harian CakraHR pukul 17.30. */
-function syncFreshness(updatedAtIso: string): { label: string; className: string } {
-  const hours = (Date.now() - new Date(updatedAtIso).getTime()) / 3_600_000;
-  if (hours <= 36) return { label: "Mutakhir", className: "text-emerald-500" };
-  if (hours <= 24 * 7) return { label: "Perlu sinkron ulang", className: "text-amber-500" };
-  return { label: "Usang — sinkron ulang dari CakraHR", className: "text-red-500" };
-}
 
 export function KpiDashboardView() {
   const [records, setRecords] = useState<KpiSyncRecordRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [periode, setPeriode] = useState<string>("");
   const [perusahaan, setPerusahaan] = useState<string>("");
+  const [syncing, setSyncing] = useState(false);
+
+  const syncFromCakrahr = async () => {
+    const targetPeriode = periode || periodes[0] || new Date().toISOString().slice(0, 7);
+    setSyncing(true);
+    try {
+      const data = await apiFetch<{ ok: boolean; results?: Array<{ ok: boolean; written?: number }> }>(
+        "/api/kpi-sync/trigger",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ periode: targetPeriode }),
+        },
+      );
+      const written = (data.results ?? []).reduce((acc, r) => acc + (r.ok ? (r.written ?? 0) : 0), 0);
+      toast.success(`Sinkron KPI ${targetPeriode} selesai — ${written} record diperbarui`);
+      await loadRecords();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Sinkron dari CakraHR gagal");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const loadRecords = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ records: KpiSyncRecordRow[] }>("/api/kpi-sync");
+      setRecords(data.records);
+      setPeriode((prev) => prev || data.records[0]?.periode || "");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal memuat data KPI");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    apiFetch<{ records: KpiSyncRecordRow[] }>("/api/kpi-sync")
-      .then((data) => {
-        if (!alive) return;
-        setRecords(data.records);
-        setPeriode(data.records[0]?.periode ?? "");
-      })
-      .catch((e) => {
-        if (alive) toast.error(e instanceof Error ? e.message : "Gagal memuat data KPI");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => { alive = false; };
-  }, []);
+    loadRecords();
+  }, [loadRecords]);
 
   const periodes = useMemo(
     () => [...new Set(records.map((r) => r.periode))].sort().reverse(),
@@ -89,6 +104,9 @@ export function KpiDashboardView() {
               <option key={p} value={p}>{p}</option>
             ))}
           </select>
+          <Button onClick={syncFromCakrahr} disabled={syncing}>
+            {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />} {syncing ? "Menyinkron…" : "Sync dari CakraHR"}
+          </Button>
           <select
             value={periode}
             onChange={(e) => setPeriode(e.target.value)}
@@ -153,7 +171,6 @@ export function KpiDashboardView() {
                     <th className="px-4 py-3 text-right font-semibold">Terlambat (mnt)</th>
                     <th className="px-4 py-3 text-right font-semibold">Rata-rata KPI</th>
                     <th className="px-4 py-3 text-right font-semibold">Skor Final</th>
-                    <th className="px-4 py-3 font-semibold">Sinkron</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                   </tr>
                 </thead>
@@ -169,14 +186,6 @@ export function KpiDashboardView() {
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.totalMenitTerlambat}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{r.rataRataKpiHarian.toFixed(1)}</td>
                       <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums">{r.skorKpiFinal.toFixed(1)}</td>
-                      <td className="px-4 py-2.5">
-                        <div className="text-xs tabular-nums text-muted-foreground">
-                          {new Date(r.updatedAt).toLocaleDateString("id-ID")}
-                        </div>
-                        <div className={`text-xs font-medium ${syncFreshness(r.updatedAt).className}`}>
-                          {syncFreshness(r.updatedAt).label}
-                        </div>
-                      </td>
                       <td className="px-4 py-2.5">
                         <Badge variant={r.statusApproval === "pending" ? "amber" : "working"}>{r.statusApproval}</Badge>
                       </td>
