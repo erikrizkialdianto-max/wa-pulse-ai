@@ -59,3 +59,40 @@ export async function findContactPair(digits: string): Promise<{ phoneNumber: st
     .catch(() => null);
   return byLid ?? null;
 }
+
+/**
+ * Peta digit -> nama dari semua sumber lokal: WaContact bernama dan
+ * nama paling sering per senderNumber di MessageLog. Dipakai untuk
+ * menampilkan nama di atas nomor pada laporan lama & konteks chatbot.
+ */
+export async function buildSenderNameMap(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const contacts = await db.waContact
+    .findMany({ where: { pushName: { not: "" } }, select: { phoneNumber: true, lidNumber: true, pushName: true } })
+    .catch(() => []);
+  for (const c of contacts) {
+    if (c.pushName) {
+      map.set(c.phoneNumber, c.pushName);
+      if (c.lidNumber) map.set(c.lidNumber, c.pushName);
+    }
+  }
+  const rows = await db.$queryRawUnsafe<Array<{ num: string; name: string; n: bigint }>>(
+    `SELECT "senderNumber" AS num, "senderName" AS name, count(*)::bigint AS n
+     FROM "MessageLog"
+     WHERE "senderNumber" <> '' AND "senderName" <> '' AND "senderName" !~ '^[0-9]+$' AND "senderName" <> 'Anggota grup'
+     GROUP BY 1, 2 ORDER BY "senderNumber", n DESC`,
+  ).catch(() => []);
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!seen.has(r.num)) {
+      map.set(r.num, r.name);
+      seen.add(r.num);
+    }
+  }
+  return map;
+}
+
+export function resolveSenderDisplay(name: string, number: string, map: Map<string, string>): string {
+  if (!/^\d+$/.test(name.trim())) return name;
+  return map.get(name.trim()) ?? map.get(number.trim()) ?? name;
+}

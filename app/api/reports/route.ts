@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth";
 import { AI_SCHEMA_VERSION, computePromptHash } from "@/lib/ai-meta";
+import { buildSenderNameMap, resolveSenderDisplay } from "@/lib/repositories/contacts";
 import { listReports, markStaleReports } from "@/lib/repositories/reports";
 import { getSettings } from "@/lib/settings";
 
@@ -30,5 +31,20 @@ export async function GET(req: Request) {
     },
     50,
   );
-  return NextResponse.json({ reports });
+  // Resolusi nama pengirim untuk baris laporan lama: penjual numerik
+  // digantikan nama dari cache lokal bila tersedia (penjualDisplay).
+  const nameMap = await buildSenderNameMap().catch(() => new Map<string, string>());
+  const resolvedReports = reports.map((r) => ({
+    ...r,
+    structuredData: Array.isArray(r.structuredData)
+      ? (r.structuredData as Array<Record<string, unknown>>).map((row) => ({
+          ...row,
+          penjualDisplay:
+            typeof row.penjual === "string"
+              ? resolveSenderDisplay(row.penjual, String(row.penjual), nameMap)
+              : row.penjual,
+        }))
+      : r.structuredData,
+  }));
+  return NextResponse.json({ reports: resolvedReports });
 }
