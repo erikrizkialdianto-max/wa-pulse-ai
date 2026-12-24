@@ -5,6 +5,7 @@ import { requireApiAuth } from "@/lib/auth";
 import { buildChatContext } from "@/lib/chatbot-context";
 import { checkRateLimit, clientIp, recordAttempt } from "@/lib/rate-limit";
 import { findGroupWithSession } from "@/lib/repositories/groups";
+import { buildSenderNameMap, resolveSenderDisplay } from "@/lib/repositories/contacts";
 import { getChatAggregates, listRecentMessages, searchMessagesByTerms } from "@/lib/repositories/messages";
 import { listReports } from "@/lib/repositories/reports";
 
@@ -79,6 +80,10 @@ export async function POST(req: Request) {
       ].join("\n")
     : "";
 
+  const senderNameMap = await buildSenderNameMap().catch(() => new Map<string, string>());
+  const resolveMsg = (m: { senderName: string; senderNumber: string }) =>
+    resolveSenderDisplay(m.senderName, m.senderNumber, senderNameMap);
+
   const contextText = `${aggregatesBlock ? aggregatesBlock + "\n\n" : ""}${buildChatContext(
     reports.map((r) => ({
       groupName: r.group.groupName,
@@ -88,7 +93,7 @@ export async function POST(req: Request) {
     })),
     [...recent].reverse().map((m) => ({
       groupName: m.groupConfig?.groupName,
-      senderName: m.senderName,
+      senderName: resolveMsg(m),
       senderNumber: m.senderNumber,
       content: m.content,
       aiVisionNote: m.aiVisionNote,
@@ -96,7 +101,7 @@ export async function POST(req: Request) {
     })),
     relevant.map((m) => ({
       groupName: m.groupConfig?.groupName,
-      senderName: m.senderName,
+      senderName: resolveMsg(m),
       senderNumber: m.senderNumber,
       content: m.content,
       aiVisionNote: m.aiVisionNote,

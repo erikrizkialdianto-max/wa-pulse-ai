@@ -58,6 +58,7 @@ export interface MessageLogRow {
 export interface SummaryRow {
   waktu: string;
   penjual: string;
+  penjualDisplay?: string;
   item: string;
   spesifikasi: string;
   harga: string;

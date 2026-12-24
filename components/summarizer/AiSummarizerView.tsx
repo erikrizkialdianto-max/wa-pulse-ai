@@ -43,7 +43,7 @@ interface RemoteGroup {
 function rowsToCsv(rows: SummaryRow[]): string {
   const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
   const head = ["Waktu", "Penjual/Pengirim", "Keterangan Unit/Item", "Tahun/Spesifikasi", "Harga", "Status Media"];
-  const lines = rows.map((r) => [r.waktu, r.penjual, r.item, r.spesifikasi, r.harga, r.media].map(esc).join(","));
+  const lines = rows.map((r) => [r.waktu, r.penjualDisplay ?? r.penjual, r.item, r.spesifikasi, r.harga, r.media].map(esc).join(","));
   return "\uFEFF" + [head.map(esc).join(","), ...lines].join("\r\n");
 }
 
@@ -577,7 +577,7 @@ export function AiSummarizerView() {
                     {selectedReport.structuredData.map((row, i) => (
                       <tr key={i} className="border-b last:border-0 hover:bg-accent/50">
                         <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums">{row.waktu}</td>
-                        <td className="px-4 py-2.5 font-medium">{row.penjual}</td>
+                        <td className="px-4 py-2.5 font-medium">{row.penjualDisplay ?? row.penjual}</td>
                         <td className="px-4 py-2.5">{row.item}</td>
                         <td className="px-4 py-2.5 text-muted-foreground">{row.spesifikasi}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums">{row.harga}</td>
