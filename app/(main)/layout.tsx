@@ -14,21 +14,21 @@ async function GuardedShell({ children }: { children: React.ReactNode }) {
   const sessionAuthed = token && token === dashboardToken();
 
   if (!sessionAuthed) {
-    // Pemeriksaan gerbang membaca waktu (backoff Baileys) — tunggu request
-    // dulu agar render terjadi per-request, bukan saat prerender shell.
-    await connection();
-    // Gerbang utama: QR WhatsApp tertaut = otomatis masuk dashboard.
-    const gate = await getQrGateState();
-    if (gate.state === "connected") {
-      return <DashboardShell>{children}</DashboardShell>;
+    // Connected saja TIDAK membuka dashboard: browser harus menukar
+    // pra-cookie QR-nya menjadi wa_token (POST /api/auth/qr-claim dari
+    // QrGate). Tanpa cookie, siapa pun yang membuka URL saat bot
+    // terhubung akan tertahan di gerbang QR.
+    if (process.env.VERCEL) {
+      // Pemeriksaan gerbang membaca waktu (backoff Baileys) — tunggu
+      // request dulu agar render terjadi per-request, bukan prerender.
+      await connection();
+      const gate = await getQrGateState();
+      // Di Vercel/serverless Baileys tidak pernah bisa pairing — gerbang
+      // QR lokal akan macet. Arahkan ke login cloud (token QR).
+      if (gate.state !== "scanning") {
+        redirect("/login");
+      }
     }
-    // Di Vercel/serverless Baileys tidak pernah bisa pairing — gerbang QR
-    // akan macet selamanya. Arahkan langsung ke login password cloud.
-    if (process.env.VERCEL && gate.state !== "scanning") {
-      redirect("/login");
-    }
-    // Login utama = QR (menunggu scan maupun belum terhubung sama-sama
-    // menampilkan gerbang QR; password hanya alternatif dari dalam gerbang).
     return <QrGate />;
   }
 
