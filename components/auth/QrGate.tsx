@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface QrStatus {
   state: "connected" | "scanning" | "offline";
@@ -11,6 +11,8 @@ interface QrStatus {
 
 export function QrGate() {
   const [status, setStatus] = useState<QrStatus | null>(null);
+  const [claimFailed, setClaimFailed] = useState(false);
+  const claimTried = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -20,8 +22,21 @@ export function QrGate() {
         const data = (await res.json()) as QrStatus;
         if (!alive) return;
         setStatus(data);
-        if (data.state === "connected") {
-          window.location.href = "/overview";
+        if (data.state === "connected" && !claimTried.current) {
+          claimTried.current = true;
+          // Cookie wa_token hanya untuk browser yang memegang pra-cookie
+          // dari sebelum scan (diterbitkan endpoint qr-status saat QR
+          // tampil). Berhasil: langsung ke overview dengan sesi browser ini.
+          const claim = await fetch("/api/auth/qr-claim", {
+            method: "POST",
+            credentials: "same-origin",
+          }).catch(() => null);
+          if (!alive) return;
+          if (claim?.ok) {
+            window.location.href = "/overview";
+          } else {
+            setClaimFailed(true);
+          }
         }
       } catch {
         /* coba lagi pada polling berikutnya */
@@ -45,7 +60,24 @@ export function QrGate() {
         </p>
 
         <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center">
-          {status?.qrDataUrl ? (
+          {claimFailed ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Browser ini tidak memulai sesi QR yang terhubung, jadi akses ditolak.
+                Putuskan sesi WhatsApp lalu pindai QR baru dari halaman ini.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+                  window.location.reload();
+                }}
+                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Putuskan Sesi & Mulai QR Baru
+              </button>
+            </div>
+          ) : status?.qrDataUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={status.qrDataUrl} alt="QR pairing WhatsApp" className="size-[260px] rounded-xl bg-white p-2.5" />
           ) : status?.state === "scanning" ? (
