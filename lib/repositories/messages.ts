@@ -1,5 +1,7 @@
 import { sha256Hex } from "@/lib/ai-meta";
 import { db } from "@/lib/db";
+import { bumpTodayVersion } from "@/lib/redis";
+import { todayWib } from "@/lib/today";
 
 /** Repository pesan (MessageLog). */
 export function listUnsummarized(sessionId: string, groupJid: string, take = 500) {
@@ -103,11 +105,13 @@ export async function storeMessage(data: {
     }
   }
 
-  return db.messageLog.upsert({
+  const saved = await db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
     create: { ...data, contentHash: sha256Hex(data.content), isImportant: detectImportantMessage(data.content) },
     update: {},
   });
+  if (data.timestamp >= todayWib().start) await bumpTodayVersion();
+  return saved;
 }
 
 /**

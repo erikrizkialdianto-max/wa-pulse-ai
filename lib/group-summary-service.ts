@@ -1,5 +1,6 @@
 import { jakartaStartOfDay } from "@/lib/cron";
 import { db } from "@/lib/db";
+import { todayWib } from "@/lib/today";
 import { summarizeGroup } from "@/lib/summarizer";
 
 /**
@@ -68,7 +69,11 @@ export async function getGroupStats(groupJid?: string): Promise<GroupStats> {
 
 export function listImportantMessages(groupJid?: string, take = 10) {
   return db.messageLog.findMany({
-    where: { isImportant: true, ...(groupJid ? { groupJid } : {}) },
+    where: {
+      isImportant: true,
+      timestamp: { gte: todayWib().start, lt: todayWib().end },
+      ...(groupJid ? { groupJid } : {}),
+    },
     orderBy: { timestamp: "desc" },
     take,
     select: {

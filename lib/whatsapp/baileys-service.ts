@@ -492,9 +492,13 @@ async function handleIncoming(sock: any) {
     for (const contact of contacts ?? []) rememberContact(contact);
     // Beri napas event loop tiap 50 pesan: antrean history-sync awal bisa
     // ribuan pesan — tanpa jeda, request HTTP dashboard ikut tertahan
-    // sampai seluruh backlog selesai disimpan.
+    // sampai seluruh backlog selesai disimpan. Terbaru dulu agar pesan
+    // hari ini (yang ditampilkan dashboard) tersimpan lebih dulu.
+    const newestFirst = [...(messages ?? [])].sort(
+      (a, b) => Number(b.messageTimestamp ?? 0) - Number(a.messageTimestamp ?? 0),
+    );
     let processed = 0;
-    for (const msg of messages ?? []) {
+    for (const msg of newestFirst) {
       await storeMessage(msg, sock, true).catch(() => null);
       if (++processed % 50 === 0) {
         await new Promise((resolve) => setImmediate(resolve));
