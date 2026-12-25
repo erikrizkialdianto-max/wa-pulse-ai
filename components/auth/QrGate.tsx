@@ -28,7 +28,7 @@ export function QrGate() {
       }
     };
     poll();
-    const t = setInterval(poll, 3000);
+    const t = setInterval(poll, 1000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 

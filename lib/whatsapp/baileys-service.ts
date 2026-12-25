@@ -3,7 +3,7 @@ import path from "node:path";
 import QRCode from "qrcode";
 import { db } from "@/lib/db";
 import { findGroupBySessionAndJid, upsertGroup } from "@/lib/repositories/groups";
-import { findContactName, findContactPair, upsertContact } from "@/lib/repositories/contacts";
+import { findContactName, findContactPair, queueContact } from "@/lib/repositories/contacts";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
 import { analyzeMediaWithVision } from "@/lib/ai";
@@ -25,7 +25,7 @@ function rememberContact(contact: any): void {
   const idJid = String(contact?.id ?? "");
   // Panen permanen ke tabel WaContact (lintas restart), bukan hanya memori.
   if (idJid.endsWith("@s.whatsapp.net")) {
-    void upsertContact({
+    queueContact({
       phoneNumber: idJid,
       lidNumber: contact?.lid ?? null,
       pushName: displayName || null,
@@ -238,7 +238,7 @@ async function harvestGroupParticipants(sock: any, jids: string[]): Promise<void
       const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
       const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
       if (pnJid.endsWith("@s.whatsapp.net")) {
-        void upsertContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
+        queueContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
       }
     }
   }
@@ -257,7 +257,7 @@ async function refreshGroups(sock: any, syncDb = false) {
         const pnJid = String(p?.phoneNumber ?? (String(p?.id ?? "").endsWith("@s.whatsapp.net") ? p.id : ""));
         const lidJid = String(p?.lid ?? (String(p?.id ?? "").endsWith("@lid") ? p.id : ""));
         if (pnJid.endsWith("@s.whatsapp.net")) {
-          void upsertContact({
+          queueContact({
             phoneNumber: pnJid,
             lidNumber: lidJid || null,
             pushName: null,
@@ -297,7 +297,7 @@ async function refreshGroups(sock: any, syncDb = false) {
   }
 }
 
-async function storeMessage(msg: any, sock?: any): Promise<boolean> {
+async function storeMessage(msg: any, sock?: any, skipMedia = false): Promise<boolean> {
   // Tolak pesan dari soket yang sudah digantikan / nomor asing: hanya
   // soket aktif milik nomor aktif yang boleh mengisi database.
   if (sock && !isCurrentSock(sock)) return false;
@@ -319,10 +319,13 @@ async function storeMessage(msg: any, sock?: any): Promise<boolean> {
     "";
 
   // Unduh media asli (foto/video/voice note/dokumen) ke storage agar
-  // rangkuman memakai isi aslinya, bukan sekadar caption.
+  // rangkuman memakai isi aslinya, bukan sekadar caption. Dilewati untuk
+  // history-sync: backlog ribuan media lama (sebagian sudah kedaluwarsa)
+  // tidak boleh menahan proses saat soket pertama terhubung — pesan live
+  // tetap diunduh dan dianalisis seperti biasa.
   let mediaUrl: string | null = null;
   let aiVisionNote: string | null = null;
-  if (detected.type !== "TEXT" && downloadMediaMessage) {
+  if (!skipMedia && detected.type !== "TEXT" && downloadMediaMessage) {
     try {
       // Argumen ke-2 BUKAN jenis media — di Baileys v7 itu format output:
       // 'buffer' mengumpulkan stream jadi Buffer (jenis media diturunkan
@@ -431,14 +434,14 @@ async function storeMessage(msg: any, sock?: any): Promise<boolean> {
         senderNumber = memberPn;
         const n = await findContactName(memberPn).catch(() => "");
         if (n) senderName = n;
-        void upsertContact({ phoneNumber: memberPn, lidNumber: lidJid, pushName: null, source: "group" });
+        queueContact({ phoneNumber: memberPn, lidNumber: lidJid, pushName: null, source: "group" });
       }
     }
   }
   // Panen identitas dari pesan live: nama+nomor tersimpan untuk dipakai
   // saat history-sync nanti (bahkan setelah proses restart).
   if (msg.pushName && pnJid && senderNumber) {
-    void upsertContact({
+    queueContact({
       phoneNumber: senderNumber,
       lidNumber: lidJid || null,
       pushName: msg.pushName,
@@ -492,7 +495,7 @@ async function handleIncoming(sock: any) {
     // sampai seluruh backlog selesai disimpan.
     let processed = 0;
     for (const msg of messages ?? []) {
-      await storeMessage(msg, sock).catch(() => null);
+      await storeMessage(msg, sock, true).catch(() => null);
       if (++processed % 50 === 0) {
         await new Promise((resolve) => setImmediate(resolve));
         if (!isCurrentSock(sock)) return;

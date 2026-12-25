@@ -32,6 +32,18 @@ export async function upsertContact(params: {
     .catch(() => null);
 }
 
+/**
+ * Antrean upsert kontak satu-per-satu: panen peserta dari semua grup
+ * bisa ribuan panggilan void sekaligus dan berebut seluruh pool
+ * koneksi Postgres — dashboard ikut menunggu. Lewat antrean ini kontak
+ * hanya memakai satu koneksi; sisa pool bebas untuk request lain.
+ */
+let contactQueue: Promise<unknown> = Promise.resolve();
+
+export function queueContact(params: Parameters<typeof upsertContact>[0]): void {
+  contactQueue = contactQueue.then(() => upsertContact(params)).catch(() => null);
+}
+
 /** Cari nama kontak dari nomor HP (digit) atau LID (digit). */
 export async function findContactName(digits: string): Promise<string> {
   const d = contactDigits(digits);
