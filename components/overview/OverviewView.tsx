@@ -28,21 +28,28 @@ export function OverviewView() {
 
   useEffect(() => {
     let alive = true;
-    const load = async () => {
+    // Kedua fetch TIDAK diikat Promise.all: saat soket baru terhubung,
+    // antrean history-sync membuat satu endpoint lambat — halaman harus
+    // menampilkan yang sudah siap, bukan skeleton sampai keduanya selesai.
+    const loadStatus = async () => {
       try {
-        const [status, messages] = await Promise.all([
-          apiFetch<StatusResponse>("/api/status"),
-          apiFetch<{ messages: MessageLogRow[] }>("/api/messages?limit=6"),
-        ]);
-        if (!alive) return;
-        setData(status);
-        setRecent(messages.messages);
+        const status = await apiFetch<StatusResponse>("/api/status");
+        if (alive) setData(status);
       } catch (e) {
         if (alive) toast.error(e instanceof Error ? e.message : "Gagal memuat ringkasan");
       } finally {
         if (alive) setLoading(false);
       }
     };
+    const loadMessages = async () => {
+      try {
+        const messages = await apiFetch<{ messages: MessageLogRow[] }>("/api/messages?limit=6");
+        if (alive) setRecent(messages.messages);
+      } catch {
+        /* pesan terbaru menyusul pada polling berikutnya */
+      }
+    };
+    const load = () => { void loadStatus(); void loadMessages(); };
     load();
     const t = setInterval(load, 15000);
     return () => { alive = false; clearInterval(t); };
