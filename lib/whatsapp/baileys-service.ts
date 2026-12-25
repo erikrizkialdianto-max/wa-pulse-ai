@@ -10,6 +10,7 @@ import { analyzeMediaWithVision } from "@/lib/ai";
 import { detectMedia, unwrapMessageContent } from "@/lib/media-detect";
 import { getSettings } from "@/lib/settings";
 import { storeMedia } from "@/lib/storage";
+import { bumpTodayVersion } from "@/lib/redis";
 
 let downloadMediaMessage: any = null;
 
@@ -214,13 +215,33 @@ async function syncSessionIdentity(sock: any): Promise<void> {
   const session = await findFirstBaileysSession().catch(() => null);
   if (!session) {
     await db.session.create({
-      data: { name: "Default", engine: "BAILEYS", bridgeSessionId: "default", phoneNumber: phone, status: "WORKING" },
+      data: {
+        name: "Default",
+        engine: "BAILEYS",
+        bridgeSessionId: "default",
+        phoneNumber: phone,
+        status: "WORKING",
+        pairedAt: phone ? new Date() : undefined,
+      },
     }).catch(() => null);
   } else {
+    // Nomor berganti: mulai sesi data baru — pairedAt menjadi batas
+    // bawah tampilan hari ini, dan cache hari ini di-invalidasi.
+    // pairedAt masih null hanya sebelum kolom ini ada: isi sekali agar
+    // rekaman nomor sebelumnya tidak tercampur (data lama tetap bisa
+    // dibuka lewat pencarian / tanggal lampau).
+    const numberChanged = Boolean(session.phoneNumber && phone && session.phoneNumber !== phone);
+    const firstPairedAt = Boolean(phone && !session.pairedAt);
     await db.session.update({
       where: { id: session.id },
-      data: { phoneNumber: phone ?? undefined, status: "WORKING", bridgeSessionId: "default" },
+      data: {
+        phoneNumber: phone ?? undefined,
+        status: "WORKING",
+        bridgeSessionId: "default",
+        ...(numberChanged || firstPairedAt ? { pairedAt: new Date() } : {}),
+      },
     }).catch(() => null);
+    if (numberChanged || firstPairedAt) void bumpTodayVersion();
   }
 }
 

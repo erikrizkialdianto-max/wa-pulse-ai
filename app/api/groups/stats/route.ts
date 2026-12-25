@@ -4,6 +4,7 @@ import { todayWib } from "@/lib/today";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getGroupStats, getLatestDigest, listImportantMessages } from "@/lib/group-summary-service";
+import { getBaileysPairedAt } from "@/lib/repositories/sessions";
 
 /**
  * Statistik cepat dashboard (/aiapp): 1 query SQL agregat + digest
@@ -16,9 +17,10 @@ export async function GET(req: Request) {
 
   const groupJid = new URL(req.url).searchParams.get("groupJid") || undefined;
   const day = todayWib().key;
+  const pairedAt = await getBaileysPairedAt();
   const [stats, important, groups] = await Promise.all([
-    cachedToday(`stats:${day}:${groupJid ?? "all"}`, () => getGroupStats(groupJid)).catch(() => null),
-    listImportantMessages(groupJid, 10).catch(() => []),
+    cachedToday(`stats:${day}:${pairedAt?.toISOString() ?? "-"}:${groupJid ?? "all"}`, () => getGroupStats(groupJid, pairedAt)).catch(() => null),
+    listImportantMessages(groupJid, 10, pairedAt).catch(() => []),
     db.groupConfig.findMany({
       select: { id: true, groupName: true, groupJid: true },
       orderBy: { groupName: "asc" },

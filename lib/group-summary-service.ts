@@ -1,5 +1,5 @@
-import { jakartaStartOfDay } from "@/lib/cron";
 import { db } from "@/lib/db";
+import { todayStartFor } from "@/lib/today";
 import { todayWib } from "@/lib/today";
 import { summarizeGroup } from "@/lib/summarizer";
 
@@ -20,7 +20,9 @@ export interface GroupStats {
   topSenders: Array<{ name: string; count: number }>;
 }
 
-export async function getGroupStats(groupJid?: string): Promise<GroupStats> {
+export async function getGroupStats(groupJid?: string, pairedAt?: Date | null): Promise<GroupStats> {
+  // Batas hari ini untuk nomor aktif: tidak sebelum pairing nomor sekarang.
+  const todayStart = todayStartFor(pairedAt ?? null);
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `WITH scoped AS (
        SELECT "senderName", "messageType", "isImportant", timestamp
@@ -49,7 +51,7 @@ export async function getGroupStats(groupJid?: string): Promise<GroupStats> {
        (SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM top t) AS top_senders,
        (SELECT to_jsonb(m) FROM media m) AS media_today`,
     groupJid ?? null,
-    jakartaStartOfDay().toISOString(),
+    todayStart.toISOString(),
   );
   const r = rows[0] ?? {};
   const media = (r.media_today ?? {}) as Record<string, number>;
@@ -67,11 +69,11 @@ export async function getGroupStats(groupJid?: string): Promise<GroupStats> {
   };
 }
 
-export function listImportantMessages(groupJid?: string, take = 10) {
+export function listImportantMessages(groupJid?: string, take = 10, pairedAt?: Date | null) {
   return db.messageLog.findMany({
     where: {
       isImportant: true,
-      timestamp: { gte: todayWib().start, lt: todayWib().end },
+      timestamp: { gte: todayStartFor(pairedAt ?? null), lt: todayWib().end },
       ...(groupJid ? { groupJid } : {}),
     },
     orderBy: { timestamp: "desc" },

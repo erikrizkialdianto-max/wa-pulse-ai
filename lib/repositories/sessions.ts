@@ -23,6 +23,18 @@ export function findFirstBaileysSession() {
   });
 }
 
+/** Awal pairing nomor bot aktif (null bila belum tercatat / nomor sama sejak sebelum kolom ada). */
+export async function getBaileysPairedAt(): Promise<Date | null> {
+  const s = await db.session
+    .findFirst({
+      where: { engine: "BAILEYS" },
+      orderBy: { createdAt: "asc" },
+      select: { pairedAt: true },
+    })
+    .catch(() => null);
+  return s?.pairedAt ?? null;
+}
+
 export function createSession(data: Prisma.SessionCreateInput) {
   return db.session.create({ data });
 }
