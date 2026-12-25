@@ -18,7 +18,7 @@ export interface QrGateState {
 let gateCache: { at: number; value: QrGateState } | null = null;
 
 export async function getQrGateState(): Promise<QrGateState> {
-  if (gateCache && Date.now() - gateCache.at < 2000) return gateCache.value;
+  if (gateCache && Date.now() - gateCache.at < 800) return gateCache.value;
   const value = await computeQrGateState();
   gateCache = { at: Date.now(), value };
   return value;
@@ -33,31 +33,34 @@ async function computeQrGateState(): Promise<QrGateState> {
     const working = sessions.find((s) => s.status === "WORKING");
     if (working) {
       const phoneNumber = working.me?.id?.split(":")[0].split("@")[0] ?? null;
-      // Siapa pun yang scan QR dan terhubung: nomornya otomatis tercatat
-      // sebagai phoneNumber sesi di database (dan statusnya WORKING).
+      // Siapa pun yang scan QR dan terhubung: nomornya tercatat di DB.
+      // Di LATAR: jawaban "connected" tidak boleh menunggu antrean DB
+      // (tepat setelah pairing, pool sedang diserbu panen kontak/history).
       if (phoneNumber) {
-        const updated = await db.session.updateMany({
-          where: { bridgeSessionId: { in: [working.id, "default"] } },
-          data: { phoneNumber, status: "WORKING" },
-        }).catch(() => ({ count: 0 }));
-        if (!updated.count) {
-          const first = await db.session.findFirst({
-            where: { engine: "BAILEYS" },
-            orderBy: { createdAt: "asc" },
-          }).catch(() => null);
-          if (first) {
-            await db.session.update({
-              where: { id: first.id },
-              data: { bridgeSessionId: working.id, phoneNumber, status: "WORKING" },
+        void (async () => {
+          const updated = await db.session.updateMany({
+            where: { bridgeSessionId: { in: [working.id, "default"] } },
+            data: { phoneNumber, status: "WORKING" },
+          }).catch(() => ({ count: 0 }));
+          if (!updated.count) {
+            const first = await db.session.findFirst({
+              where: { engine: "BAILEYS" },
+              orderBy: { createdAt: "asc" },
             }).catch(() => null);
+            if (first) {
+              await db.session.update({
+                where: { id: first.id },
+                data: { bridgeSessionId: working.id, phoneNumber, status: "WORKING" },
+              }).catch(() => null);
+            }
           }
-        }
+        })().catch(() => null);
       }
       return { state: "connected", qrDataUrl: null, sessionName: working.name, phoneNumber };
     }
     const scanning = sessions.find((s) => s.status === "SCAN_QR_CODE" || s.status === "STARTING");
     if (scanning) {
-      await db.session.updateMany({
+      void db.session.updateMany({
         where: { bridgeSessionId: scanning.id },
         data: { status: "SCAN_QR_CODE" },
       }).catch(() => null);
