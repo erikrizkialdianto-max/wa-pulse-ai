@@ -180,14 +180,27 @@ function isCurrentSock(sock: any): boolean {
   return true;
 }
 
+/** Cache GroupConfig per grup (TTL 5 menit): saat history-sync masuk
+ *  ribuan pesan, satu query findUnique per pesan membanjiri DB dan
+ *  membuat endpoint dashboard ikut menunggu. */
+const groupConfigCache = new Map<string, { group: any; at: number }>();
+
 /** Semua grup nomor aktif otomatis masuk pemantauan: buat GroupConfig
  *  bila belum ada (nama dari metadata grup bila tersedia). */
 async function ensureGroupConfig(sessionId: string, jid: string) {
+  const cacheKey = `${sessionId}|${jid}`;
+  const cached = groupConfigCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.group;
   const existing = await findGroupBySessionAndJid(sessionId, jid).catch(() => null);
-  if (existing) return existing;
+  if (existing) {
+    groupConfigCache.set(cacheKey, { group: existing, at: Date.now() });
+    return existing;
+  }
   const meta = state().groupMetaCache.get(jid)?.meta;
   const name = String(meta?.subject || meta?.name || "").trim() || jid;
-  return upsertGroup(sessionId, jid, { groupName: name });
+  const created = await upsertGroup(sessionId, jid, { groupName: name });
+  groupConfigCache.set(cacheKey, { group: created, at: Date.now() });
+  return created;
 }
 
 async function syncSessionIdentity(sock: any): Promise<void> {
@@ -474,8 +487,16 @@ async function handleIncoming(sock: any) {
     // Kontak ikut di payload history-sync: panen ke WaContact agar nama
     // pengirim backlog bisa di-resolve pada delivery berikutnya.
     for (const contact of contacts ?? []) rememberContact(contact);
+    // Beri napas event loop tiap 50 pesan: antrean history-sync awal bisa
+    // ribuan pesan — tanpa jeda, request HTTP dashboard ikut tertahan
+    // sampai seluruh backlog selesai disimpan.
+    let processed = 0;
     for (const msg of messages ?? []) {
       await storeMessage(msg, sock).catch(() => null);
+      if (++processed % 50 === 0) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (!isCurrentSock(sock)) return;
+      }
     }
   });
   sock.ev.on("messages.upsert", async ({ messages, type }: { messages: any[]; type?: string }) => {

@@ -4,22 +4,31 @@ import { db } from "@/lib/db";
 import { jakartaDayRange } from "@/lib/cron";
 import { publicSession } from "@/app/api/sessions/route";
 
+// Cache 5 detik: Overview + Topbar sama-sama mem-poll endpoint ini dan
+// saat history-sync membanjiri DB, respons agregat tidak perlu dihitung
+// ulang untuk tiap panggilan beruntun.
+let statusCache: { at: number; payload: unknown } | null = null;
+
 export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
   if (denied) return denied;
+  if (statusCache && Date.now() - statusCache.at < 5000) {
+    return NextResponse.json(statusCache.payload);
+  }
 
   const sessions = await db.session.findMany({ orderBy: { createdAt: "asc" } });
   const today = await jakartaDayRange(0);
-  const [messagesToday, summariesTotal, deliveryReports] = await Promise.all([
+  const executedWhere = { group: { session: { status: { not: "STOPPED" as const } } } };
+  const [messagesToday, summariesTotal, executedCount, sentCount] = await Promise.all([
     db.messageLog.count({ where: { timestamp: { gte: today.start, lt: today.end } } }),
     db.summaryReport.count(),
     // Hanya laporan yang benar-benar dieksekusi: sesi pemiliknya tidak STOPPED.
-    db.summaryReport.findMany({
-      select: { sentToWa: true, group: { select: { session: { select: { status: true } } } } },
-    }),
+    // Dua count agregat di DB, bukan memuat semua baris laporan ke memori.
+    db.summaryReport.count({ where: executedWhere }),
+    db.summaryReport.count({ where: { ...executedWhere, sentToWa: true } }),
   ]);
-  const executedReports = deliveryReports.filter((r) => r.group.session.status !== "STOPPED");
-  const reportsSent = executedReports.filter((r) => r.sentToWa).length;
+  const executedReports = { length: executedCount };
+  const reportsSent = sentCount;
   const webhookDeliveryRate =
     executedReports.length === 0 ? 100 : Math.round((reportsSent / executedReports.length) * 1000) / 10;
 
@@ -34,7 +43,7 @@ export async function GET(req: Request) {
   }
 
   const working = sessions.filter((s) => s.status === "WORKING").length;
-  return NextResponse.json({
+  const payload = {
     ok: true,
     kpi: {
       activeSessions: `${working} / ${sessions.length} Connected`,
@@ -46,5 +55,7 @@ export async function GET(req: Request) {
     },
     sessions: sessions.map(publicSession),
     chart,
-  });
+  };
+  statusCache = { at: Date.now(), payload };
+  return NextResponse.json(payload);
 }
