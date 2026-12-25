@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { jakartaDayRange } from "@/lib/cron";
+import { todayWib } from "@/lib/today";
+import { cachedToday } from "@/lib/redis";
 
 export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
@@ -22,6 +23,10 @@ export async function GET(req: Request) {
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     const start = new Date(`${date}T00:00:00+07:00`);
     where.timestamp = { gte: start, lt: new Date(start.getTime() + 86400000) };
+  } else if (!q) {
+    // Default pemantauan: hanya hari ini. Hari lama lewat parameter date / pencarian.
+    const today = todayWib();
+    where.timestamp = { gte: today.start, lt: today.end };
   }
   if (q) {
     where.OR = [
@@ -31,11 +36,16 @@ export async function GET(req: Request) {
     ];
   }
 
-  const messages = await db.messageLog.findMany({
+  const load = () => db.messageLog.findMany({
     where: where as never,
     orderBy: { timestamp: "desc" },
     take: limit,
     include: { session: { select: { id: true, name: true } } },
   });
-  return NextResponse.json({ messages, todayKey: (await jakartaDayRange(0)).key });
+  const todayKey = todayWib().key;
+  // Cache hanya untuk tampilan hari ini tanpa pencarian.
+  const messages = !q && (!date || date === todayKey)
+    ? await cachedToday(`messages:${todayKey}:${JSON.stringify([sessionId, groupJid, type, limit])}`, load)
+    : await load();
+  return NextResponse.json({ messages, todayKey });
 }
