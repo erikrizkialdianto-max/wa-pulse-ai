@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
 import { db } from "@/lib/db";
-import { findGroupBySessionAndJid } from "@/lib/repositories/groups";
+import { findGroupBySessionAndJid, upsertGroup } from "@/lib/repositories/groups";
 import { findContactName, findContactPair, upsertContact } from "@/lib/repositories/contacts";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
 import { findFirstBaileysSession } from "@/lib/repositories/sessions";
@@ -53,8 +53,13 @@ export function getContactNameByNumber(digitsValue: string): string {
  * - QR pairing digenerate di sini; siapa yang memindai QR dan terhubung,
  *   nomornya tercatat otomatis (lihat lib/qr-gate.ts).
  * - Daftar grup diambil dari sock.groupFetchAllParticipating().
- * - Pesan grup hanya disimpan bila grup itu sudah dipilih/dipantau
- *   (ada GroupConfig), sesuai pengaturan di halaman AI Summarizer.
+ * - Satu soket aktif saja, terikat pada nomor yang sedang pairing:
+ *   logout melepas ikatan sehingga nomor mana pun yang scan berikutnya
+ *   menjadi pemilik soket baru; soket lama/asing ditolak handler-nya.
+ * - Semua grup yang diikuti nomor aktif otomatis dibuatkan GroupConfig
+ *   dan pesannya disimpan (live + history-sync) — tidak perlu lagi
+ *   mengaktifkan satu per satu. Ringkasan AI tetap per grup sesuai
+ *   tombol/permintaan pengguna.
  */
 
 export interface InternalSessionState {
@@ -73,6 +78,10 @@ export interface InternalGroup {
 
 interface ServiceState {
   sock: any;
+  /** Nomor pemilik soket aktif (digit PN). Dilepas saat logout/401 agar
+   *  nomor mana pun yang scan QR berikutnya menjadi pemilik baru. */
+  activePhone: string | null;
+  socketSeq: number;
   status: string;
   qrDataUrl: string | null;
   meId: string | null;
@@ -103,6 +112,8 @@ function state(): ServiceState {
   if (!globalForBaileys.__waPulseBaileys) {
     globalForBaileys.__waPulseBaileys = {
       sock: null,
+      activePhone: null,
+      socketSeq: 0,
       status: "STOPPED",
       qrDataUrl: null,
       meId: null,
@@ -147,15 +158,46 @@ async function clearAuthDir(authDir: string): Promise<void> {
   }
 }
 
+function phoneDigitsOf(value: unknown): string {
+  return String(value ?? "").split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
+}
+
+function phoneOfSock(sock: any): string {
+  return phoneDigitsOf(sock?.user?.id ?? "");
+}
+
+/** Soket yang boleh memproses event hanyalah soket aktif saat ini, dan
+ *  bila nomor pemiliknya sudah terikat, hanya untuk nomor itu. Soket
+ *  lama (sudah digantikan) atau asing (kredensial nomor lain) ditolak. */
+function isCurrentSock(sock: any): boolean {
+  const s = state();
+  if (s.sock !== sock) return false;
+  const active = s.activePhone;
+  if (active) {
+    const phone = phoneOfSock(sock) || phoneDigitsOf(s.meId);
+    if (phone && phone !== active) return false;
+  }
+  return true;
+}
+
+/** Semua grup nomor aktif otomatis masuk pemantauan: buat GroupConfig
+ *  bila belum ada (nama dari metadata grup bila tersedia). */
+async function ensureGroupConfig(sessionId: string, jid: string) {
+  const existing = await findGroupBySessionAndJid(sessionId, jid).catch(() => null);
+  if (existing) return existing;
+  const meta = state().groupMetaCache.get(jid)?.meta;
+  const name = String(meta?.subject || meta?.name || "").trim() || jid;
+  return upsertGroup(sessionId, jid, { groupName: name });
+}
+
 async function syncSessionIdentity(sock: any): Promise<void> {
   // Pairing ulang (nomor baru) memakai ulang sesi BAILEYS pertama —
   // nomornya diperbarui, tidak dibuat sesi baru. Bila belum ada sama
-  // sekali, buat satu sesi default agar grup bisa diaktifkan pengguna.
-  // Grup TIDAK dibuatkan GroupConfig otomatis di sini: daftar grup
-  // hanya ditemukan (in-memory), konfigurasi dibuat hanya saat
-  // pengguna menekan "Aktifkan & Pantau" — supaya pesan semua grup
-  // tidak langsung tersimpan/dianalisis AI (token cepat habis).
-  const phone = ((sock.user?.id ?? "") as string).split(":")[0].split("@")[0] || null;
+  // sekali, buat satu sesi default. Nomor yang terhubung sekarang
+  // menjadi pemilik soket aktif (activePhone); grupnya dibuatkan
+  // GroupConfig otomatis di refreshGroups.
+  const phone = phoneOfSock(sock) || null;
+  if (phone) state().activePhone = phone;
   const session = await findFirstBaileysSession().catch(() => null);
   if (!session) {
     await db.session.create({
@@ -166,6 +208,26 @@ async function syncSessionIdentity(sock: any): Promise<void> {
       where: { id: session.id },
       data: { phoneNumber: phone ?? undefined, status: "WORKING", bridgeSessionId: "default" },
     }).catch(() => null);
+  }
+}
+
+/** Panen pasangan nomor<->LID peserta via groupMetadata, di latar dan
+ *  di-throttle per grup (1 jam) agar refresh grup tidak menunggu
+ *  ratusan panggilan metadata — kini semua grup ikut dipanen. */
+async function harvestGroupParticipants(sock: any, jids: string[]): Promise<void> {
+  for (const jid of jids) {
+    if (!isCurrentSock(sock)) return;
+    const last = lastParticipantHarvestAt.get(jid) ?? 0;
+    if (Date.now() - last < 60 * 60_000) continue;
+    lastParticipantHarvestAt.set(jid, Date.now());
+    const meta = await sock.groupMetadata(jid).catch(() => null);
+    for (const pt of (meta?.participants ?? []) as any[]) {
+      const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
+      const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
+      if (pnJid.endsWith("@s.whatsapp.net")) {
+        void upsertContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
+      }
+    }
   }
 }
 
@@ -197,42 +259,44 @@ async function refreshGroups(sock: any, syncDb = false) {
       };
     });
     state().groups = groups;
-    // Panen pasangan nomor<->LID dari groupMetadata grup terpantau
-    // (fetchAllParticipating tidak membawa phoneNumber per peserta).
-    const monitored = await db.groupConfig
-      .findMany({ select: { groupJid: true } })
-      .catch(() => []);
-    for (const mg of monitored) {
-      const last = lastParticipantHarvestAt.get(mg.groupJid) ?? 0;
-      if (Date.now() - last < 60 * 60_000) continue;
-      lastParticipantHarvestAt.set(mg.groupJid, Date.now());
-      const meta = await sock.groupMetadata(mg.groupJid).catch(() => null);
-      for (const pt of (meta?.participants ?? []) as any[]) {
-        const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
-        const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
-        if (pnJid.endsWith("@s.whatsapp.net")) {
-          void upsertContact({ phoneNumber: pnJid, lidNumber: lidJid || null, pushName: null, source: "group" });
-        }
-      }
-    }
-    if (syncDb) {
+    if (syncDb && isCurrentSock(sock)) {
       await syncSessionIdentity(sock).catch((e) =>
         console.warn("[baileys-internal] sinkron identitas sesi gagal:", e instanceof Error ? e.message : e),
       );
+      // Semua grup nomor aktif otomatis terpantau: buat/perbarui
+      // GroupConfig tiap grup (nama saja; jadwal/penerima yang sudah
+      // diatur pengguna tidak ditimpa). Batch 20 agar tidak membanjiri DB.
+      const session = await findFirstBaileysSession().catch(() => null);
+      if (session && isCurrentSock(sock)) {
+        for (let i = 0; i < groups.length; i += 20) {
+          await Promise.all(
+            groups.slice(i, i + 20).map((g) =>
+              upsertGroup(session.id, g.id, { groupName: g.name || g.id }).catch(() => null),
+            ),
+          );
+        }
+      }
     }
+    // Panen peserta di latar (tidak memblokir daftar grup).
+    void harvestGroupParticipants(sock, groups.map((g) => g.id));
   } catch {
     /* grup diisi ulang nanti */
   }
 }
 
-async function storeMessage(msg: any): Promise<boolean> {
+async function storeMessage(msg: any, sock?: any): Promise<boolean> {
+  // Tolak pesan dari soket yang sudah digantikan / nomor asing: hanya
+  // soket aktif milik nomor aktif yang boleh mengisi database.
+  if (sock && !isCurrentSock(sock)) return false;
   const key = msg?.key;
   const jid: string | undefined = key?.remoteJid;
   if (!jid || !key?.id || !jid.endsWith("@g.us")) return false;
   const session = await findFirstBaileysSession();
   if (!session) return false;
-  const group = await findGroupBySessionAndJid(session.id, jid);
-  if (!group) return false; // hanya grup terpilih yang disimpan
+  // Semua grup otomatis terbaca: grup baru langsung dibuatkan konfigurasi
+  // dan pesannya disimpan, tanpa menunggu diaktifkan manual.
+  const group = await ensureGroupConfig(session.id, jid).catch(() => null);
+  if (!group) return false;
   const detected = detectMedia(msg.message);
   const unwrapped = unwrapMessageContent(msg.message);
   const content: string =
@@ -387,31 +451,38 @@ async function storeMessage(msg: any): Promise<boolean> {
 async function handleIncoming(sock: any) {
   // Daftar grup selalu sinkron dengan nomor bot yang login: setiap perubahan
   // keanggotaan/metadata grup memicu refresh cache grup dari WhatsApp.
-  const refreshGroupsSoon = () => { void refreshGroups(sock); };
-  sock.ev.on("groups.upsert", refreshGroupsSoon);
+  // groups.upsert memakai syncDb=true agar grup baru langsung terpantau
+  // dan pesannya mulai tersimpan.
+  const refreshGroupsSoon = () => { if (isCurrentSock(sock)) void refreshGroups(sock); };
+  const refreshGroupsAndSync = () => { if (isCurrentSock(sock)) void refreshGroups(sock, true); };
+  sock.ev.on("groups.upsert", refreshGroupsAndSync);
   sock.ev.on("groups.update", refreshGroupsSoon);
   sock.ev.on("group-participants.update", refreshGroupsSoon);
   sock.ev.on("contacts.upsert", (contacts: any[]) => {
+    if (!isCurrentSock(sock)) return;
     for (const contact of contacts ?? []) rememberContact(contact);
   });
   sock.ev.on("contacts.update", (contacts: any[]) => {
+    if (!isCurrentSock(sock)) return;
     for (const contact of contacts ?? []) rememberContact(contact);
   });
 
   // Paket history-sync dari WhatsApp (datang saat perangkat pertama tertaut
-  // atau tersambung ulang): simpan pesan grup terpantau yang ikut di dalamnya.
+  // atau tersambung ulang): simpan pesan semua grup yang ikut di dalamnya.
   sock.ev.on("messaging-history.set", async ({ messages, contacts }: { messages: any[]; contacts?: any[] }) => {
+    if (!isCurrentSock(sock)) return;
     // Kontak ikut di payload history-sync: panen ke WaContact agar nama
     // pengirim backlog bisa di-resolve pada delivery berikutnya.
     for (const contact of contacts ?? []) rememberContact(contact);
     for (const msg of messages ?? []) {
-      await storeMessage(msg).catch(() => null);
+      await storeMessage(msg, sock).catch(() => null);
     }
   });
   sock.ev.on("messages.upsert", async ({ messages, type }: { messages: any[]; type?: string }) => {
+    if (!isCurrentSock(sock)) return;
     for (const msg of messages) {
       const jid: string | undefined = msg?.key?.remoteJid;
-      const saved = await storeMessage(msg).catch(() => false);
+      const saved = await storeMessage(msg, sock).catch(() => false);
       if (jid?.endsWith("@g.us")) {
         console.log(`[baileys-internal] pesan grup ${jid} (type=${type ?? "?"}) tersimpan=${saved}`);
       }
@@ -591,6 +662,7 @@ export async function ensureBaileysStarted(): Promise<void> {
       },
     });
     s.sock = sock;
+    const mySeq = ++s.socketSeq;
     s.status = "STARTING";
 
     sock.ev.on("creds.update", saveCreds);
@@ -601,14 +673,41 @@ export async function ensureBaileysStarted(): Promise<void> {
         s.qrDataUrl = await QRCode.toDataURL(qr, { margin: 1 }).catch(() => null);
       }
       if (connection === "open") {
+        if (s.sock !== sock || s.socketSeq !== mySeq) return; // soket sudah digantikan
+        const phone = phoneOfSock(sock);
+        // Kredensial nomor LAIN membuka soket padahal nomor aktif lain
+        // sudah terikat: tolak soket asing ini, buang kredensialnya,
+        // lepas ikatan, dan kembali ke QR — nomor mana pun yang scan
+        // berikutnya menjadi pemilik soket baru.
+        if (s.activePhone && phone && phone !== s.activePhone) {
+          console.warn(
+            `[baileys-internal] soket asing ditolak: nomor aktif ${s.activePhone}, soket ini ${phone}`,
+          );
+          s.activePhone = null;
+          s.sock = null;
+          s.meId = null;
+          s.meLid = null;
+          s.status = "STARTING";
+          s.qrDataUrl = null;
+          s.lastStartAt = 0;
+          try { sock.end?.(undefined); } catch { /* abaikan */ }
+          s.authClearPromise = clearAuthDir(authDir).catch(() => null);
+          void s.authClearPromise.then(() => {
+            if (s.authClearPromise) s.authClearPromise = null;
+            setTimeout(() => { void ensureBaileysStarted(); }, 1000);
+          });
+          return;
+        }
         s.failCount = 0;
         s.status = "WORKING";
         s.qrDataUrl = null;
         s.meId = sock.user?.id ?? null;
         s.meLid = sock.user?.lid ?? null;
+        if (phone) s.activePhone = phone;
         void refreshGroups(sock, true);
       }
       if (connection === "close") {
+        if (s.socketSeq !== mySeq) return; // tutup dari soket lama yang sudah digantikan
         const code = (lastDisconnect?.error as any)?.output?.statusCode;
         const loggedOut = code === DisconnectReason?.loggedOut;
         console.warn(
@@ -622,6 +721,8 @@ export async function ensureBaileysStarted(): Promise<void> {
           // 401: WhatsApp mengeluarkan perangkat ini (sesi lama invalid).
           // Kredensial lama harus dibuang agar Baileys masuk pairing dan
           // memancarkan QR baru — tanpa ini loop 401 selamanya.
+          // Ikatan nomor dilepas: scan berikutnya nomor mana pun sah.
+          s.activePhone = null;
           s.status = "STARTING";
           s.qrDataUrl = null;
           s.lastStartAt = 0;
@@ -632,6 +733,16 @@ export async function ensureBaileysStarted(): Promise<void> {
             console.warn("[baileys-internal] gagal bersih auth:", e instanceof Error ? e.message : e);
           }
           setTimeout(() => { void ensureBaileysStarted(); }, 3000);
+        } else if (code === 515) {
+          // Restart required tepat setelah pairing sukses (pola normal
+          // Baileys): soket pairing ditutup WA dan kredensial baru
+          // menuntut koneksi baru — restart cepat tanpa backoff agar
+          // sesi langsung online, bukan dianggap gagal.
+          s.failCount = 0;
+          s.lastStartAt = 0;
+          s.status = "STARTING";
+          s.qrDataUrl = null;
+          setTimeout(() => { void ensureBaileysStarted(); }, 1000);
         } else if (code === 408) {
           // QR refs habis: pola normal tepat setelah pairing sukses
           // (socket pairing ditutup WA lalu wajib reconnect dengan
@@ -669,30 +780,43 @@ export async function stopBaileys() {
 
 export async function logoutBaileys() {
   const s = state();
+  // Kunci pembuatan soket baru sejak awal logout: tanpa ini, polling
+  // /api/status bisa membuka soket kedua dengan kredensial lama saat
+  // unlink masih berjalan — dua soket berebut satu sesi dan WhatsApp
+  // menendangnya sebagai conflict/device_removed tak lama setelah scan.
+  s.starting = true;
   s.intentionalStop = true;
   s.status = "STOPPED";
   s.qrDataUrl = null;
   s.meId = null;
+  // Lepas ikatan nomor: soket pairing berikutnya bebas dipakai nomor
+  // mana pun yang di-scan; nomor lama tidak lagi bisa memakai soketnya.
+  s.activePhone = null;
   const sock = s.sock;
   s.sock = null;
+  // Satu urutan berurutan yang ditunggu ensureBaileysStarted: unlink di
+  // WhatsApp dulu, BARU buang kredensial lama dari disk.
+  s.authClearPromise = (async () => {
+    try {
+      // Timeout 5 dtk agar endpoint logout tidak menggantung bila WA tidak merespons.
+      await Promise.race([
+        sock?.logout?.() ?? Promise.resolve(),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch { /* abaikan */ }
+    await clearAuthDir(baileysAuthDir()).catch(() => null);
+  })();
   try {
-    // Putuskan tautan perangkat di WhatsApp (hilang dari "Perangkat Tertaut").
-    // Timeout 5 dtk agar endpoint logout tidak menggantung bila WA tidak merespons.
-    await Promise.race([
-      sock?.logout?.() ?? Promise.resolve(),
-      new Promise((resolve) => setTimeout(resolve, 5000)),
-    ]);
-  } catch { /* abaikan */ }
-  // Buang kredensial lama: start berikutnya langsung pairing QR baru,
-  // bukan mencoba sesi yang sudah di-unlink (loop 401 loggedOut).
-  // Async di latar (belasan ribu berkas) — respons logout tidak menunggu;
-  // ensureBaileysStarted menanti promise ini sebelum memakai authDir.
-  try {
-    s.authClearPromise = clearAuthDir(baileysAuthDir()).catch(() => null);
-  } catch { /* abaikan */ }
-  // Restart pairing tidak kena backoff percobaan lama.
+    await s.authClearPromise;
+  } finally {
+    s.authClearPromise = null;
+    s.starting = false;
+  }
+  // Restart pairing tidak kena backoff percobaan lama: QR baru langsung
+  // tersedia untuk nomor mana pun yang akan dipindai berikutnya.
   s.lastStartAt = 0;
   s.failCount = 0;
+  void ensureBaileysStarted();
 }
 
 export async function getInternalGroups(): Promise<InternalGroup[]> {

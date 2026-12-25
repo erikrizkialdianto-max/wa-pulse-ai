@@ -12,7 +12,19 @@ export interface QrGateState {
  * Status gerbang QR dari bridge Baileys: terhubung (WORKING) dipakai
  * sebagai bukti login dashboard WA-Pulse — tanpa kata sandi.
  */
+// Cache singkat: gerbang login mem-poll endpoint ini terus-menerus dan
+// setiap panggilan juga menulis status sesi ke DB. Tanpa cache, poll
+// beruntun saat history-sync berat bisa terasa menggantung di UI.
+let gateCache: { at: number; value: QrGateState } | null = null;
+
 export async function getQrGateState(): Promise<QrGateState> {
+  if (gateCache && Date.now() - gateCache.at < 2000) return gateCache.value;
+  const value = await computeQrGateState();
+  gateCache = { at: Date.now(), value };
+  return value;
+}
+
+async function computeQrGateState(): Promise<QrGateState> {
   try {
     const { json } = await bridgeRequest("GET", "/api/status");
     const sessions = (json?.sessions ?? []) as Array<{
