@@ -34,6 +34,10 @@ model Session {
   name            String        @unique
   bridgeSessionId String?
   phoneNumber     String?
+  // Awal sesi nomor yang sedang tertaut: berubah hanya saat nomor bot
+  // berganti. Tampilan hari ini dibatasi >= pairedAt agar rekaman nomor
+  // sebelumnya tidak tercampur ke nomor aktif sekarang.
+  pairedAt        DateTime?
   status         SessionStatus @default(STOPPED)
   engine         EngineType    @default(BAILEYS)
   fonnteToken    String?       @db.Text

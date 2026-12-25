@@ -77,22 +77,24 @@ async function computeQrGateState(): Promise<QrGateState> {
       // (tepat setelah pairing, pool sedang diserbu panen kontak/history).
       if (phoneNumber) {
         void (async () => {
-          const updated = await db.session.updateMany({
-            where: { bridgeSessionId: { in: [working.id, "default"] } },
-            data: { phoneNumber, status: "WORKING" },
-          }).catch(() => ({ count: 0 }));
-          if (!updated.count) {
-            const first = await db.session.findFirst({
-              where: { engine: "BAILEYS" },
-              orderBy: { createdAt: "asc" },
-            }).catch(() => null);
-            if (first) {
-              await db.session.update({
-                where: { id: first.id },
-                data: { bridgeSessionId: working.id, phoneNumber, status: "WORKING" },
-              }).catch(() => null);
-            }
-          }
+          const first = await db.session.findFirst({
+            where: { engine: "BAILEYS" },
+            orderBy: { createdAt: "asc" },
+            select: { id: true, phoneNumber: true },
+          }).catch(() => null);
+          if (!first) return;
+          // Nomor berganti dari yang tercatat: pairedAt ikut bergerak
+          // (batas bawah data sesi nomor baru). Nomor sama: tidak disentuh.
+          const numberChanged = Boolean(first.phoneNumber && first.phoneNumber !== phoneNumber);
+          await db.session.update({
+            where: { id: first.id },
+            data: {
+              bridgeSessionId: working.id,
+              phoneNumber,
+              status: "WORKING",
+              ...(numberChanged ? { pairedAt: new Date() } : {}),
+            },
+          }).catch(() => null);
         })().catch(() => null);
       }
       return { state: "connected", qrDataUrl: null, sessionName: working.name, phoneNumber };
