@@ -15,6 +15,9 @@ export async function GET(req: Request) {
   const q = url.searchParams.get("q") || undefined;
   const type = url.searchParams.get("type") || undefined;
   const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get("limit") || "100", 10) || 100));
+  // Jendela hari untuk tampilan default (Live Logs meminta 2 hari agar
+  // backlog sync-history kemarin ikut terlihat; dashboard tetap 1 hari).
+  const days = Math.min(7, Math.max(1, parseInt(url.searchParams.get("days") || "1", 10) || 1));
 
   const where: Record<string, unknown> = {};
   // Isolasi per nomor: tampilan default membaca dari sesi nomor aktif
@@ -33,10 +36,16 @@ export async function GET(req: Request) {
     const boundedStart = date === todayWib().key ? todayStartFor(pairedAt) : start;
     where.timestamp = { gte: boundedStart, lt: new Date(start.getTime() + 86400000) };
   } else if (!q) {
-    // Default pemantauan: hanya hari ini (sejak nomor aktif pairing).
-    // Hari lama lewat parameter date / pencarian.
+    // Default pemantauan: hari ini (sejak nomor aktif pairing); dengan
+    // days>1 jendela diperluas ke hari-hari sebelumnya — isolasi antar
+    // nomor tetap dari sessionId, jadi batas pairedAt hanya untuk
+    // jendela 1 hari (menjaga sesi warisan yang pernah berganti nomor).
     const today = todayWib();
-    where.timestamp = { gte: todayStartFor(pairedAt), lt: today.end };
+    const windowStart = new Date(today.start.getTime() - (days - 1) * 86_400_000);
+    where.timestamp = {
+      gte: days === 1 ? todayStartFor(pairedAt) : windowStart,
+      lt: today.end,
+    };
   }
   if (q) {
     where.OR = [
@@ -54,7 +63,7 @@ export async function GET(req: Request) {
   });
   const todayKey = todayWib().key;
   // Cache hanya untuk tampilan hari ini tanpa pencarian.
-  const messages = !q && (!date || date === todayKey)
+  const messages = !q && days === 1 && (!date || date === todayKey)
     ? await cachedToday(`messages:${todayKey}:${active?.id ?? "-"}:${pairedAt?.toISOString() ?? "-"}:${JSON.stringify([sessionId, groupJid, type, limit])}`, load)
     : await load();
   return NextResponse.json({ messages, todayKey });

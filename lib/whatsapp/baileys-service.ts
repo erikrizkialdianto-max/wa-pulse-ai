@@ -11,6 +11,7 @@ import { detectMedia, unwrapMessageContent } from "@/lib/media-detect";
 import { getSettings } from "@/lib/settings";
 import { storeMedia } from "@/lib/storage";
 import { bumpTodayVersion } from "@/lib/redis";
+import { todayWib } from "@/lib/today";
 
 let downloadMediaMessage: any = null;
 
@@ -215,7 +216,9 @@ async function resolveActiveSession(sock?: any): Promise<any | null> {
       bridgeSessionId: "default",
       phoneNumber: phone,
       status: "WORKING",
-      pairedAt: new Date(),
+      // Batas awal hari pairing (bukan detiknya): backlog hari ini yang
+      // masuk lewat history-sync setelah pairing tetap tampil.
+      pairedAt: todayWib().start,
     },
   }).catch(() => null);
   if (!created) return findFirstBaileysSession().catch(() => null);
@@ -299,7 +302,7 @@ async function syncSessionIdentity(sock: any): Promise<void> {
       phoneNumber: phone ?? undefined,
       status: "WORKING",
       bridgeSessionId: "default",
-      ...(needsPairedAt ? { pairedAt: new Date() } : {}),
+      ...(needsPairedAt ? { pairedAt: todayWib().start } : {}),
     },
   }).catch(() => null);
   // Hanya sesi nomor aktif yang WORKING; semua sesi BAILEYS lain

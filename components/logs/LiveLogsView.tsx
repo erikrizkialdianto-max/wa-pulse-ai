@@ -58,7 +58,8 @@ export function LiveLogsView() {
     let alive = true;
     const load = async () => {
       try {
-        const params = new URLSearchParams({ limit: "200" });
+        // Jendela 2 hari: pesan live hari ini + backlog sync-history kemarin.
+        const params = new URLSearchParams({ limit: "200", days: "2" });
         if (groupFilter !== "ALL") params.set("groupJid", groupFilter);
         if (filter !== "ALL") params.set("type", filter);
         const qs = params.toString();
