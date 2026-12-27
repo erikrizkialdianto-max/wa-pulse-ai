@@ -1,7 +1,8 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Bell, ChevronRight, LogOut, Menu, Moon, PanelLeft, Sun, User } from "lucide-react";
 import { apiFetch, type SessionPublic } from "@/types/whatsapp";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,17 @@ export function Topbar({
   const router = useRouter();
   const [dark, setDark] = useState(true);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  // Badge pesan baru hari ini (sesi aktif), dibandingkan dengan jumlah
+  // terakhir yang dilihat browser ini (localStorage per hari WIB).
+  const [newToday, setNewToday] = useState(0);
+  const todayCountRef = useRef(0);
+  const newTodayRef = useRef(0);
+  const markMessagesSeen = useCallback(() => {
+    const key = `wa-seen-msgs:${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })}`;
+    try { localStorage.setItem(key, String(todayCountRef.current)); } catch { /* abaikan */ }
+    newTodayRef.current = 0;
+    setNewToday(0);
+  }, []);
   const [bellOpen, setBellOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
@@ -61,6 +73,32 @@ export function Topbar({
           if (s.status === "FAILED") next.push({ id: s.id + "-failed", title: `Sesi ${s.name} gagal terhubung`, message: "Periksa sesi lalu restart dari halaman Sessions.", tone: "rose" });
         }
         setAlerts(next);
+        // Badge pesan baru: KPI messagesToday sesi aktif vs baseline harian.
+        const count = (data as { kpi?: { messagesToday?: number } } | null)?.kpi?.messagesToday;
+        if (typeof count === "number") {
+          todayCountRef.current = count;
+          const key = `wa-seen-msgs:${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })}`;
+          try {
+            const raw = localStorage.getItem(key);
+            if (raw === null) {
+              localStorage.setItem(key, String(count));
+              newTodayRef.current = 0;
+              setNewToday(0);
+            } else {
+              const nextNew = Math.max(0, count - (parseInt(raw, 10) || 0));
+              // Toast melayang hanya saat jumlah baru bertambah dan
+              // pengguna tidak sedang berada di Live Logs.
+              if (nextNew > newTodayRef.current && !window.location.pathname.startsWith("/logs")) {
+                toast.success(`${nextNew} pesan baru hari ini`, {
+                  description: "Buka Live Logs untuk melihat pesan masuk terbaru.",
+                  action: { label: "Lihat", onClick: () => router.push("/logs") },
+                });
+              }
+              newTodayRef.current = nextNew;
+              setNewToday(nextNew);
+            }
+          } catch { /* abaikan */ }
+        }
       } catch {
         /* abaikan */
       }
@@ -69,6 +107,11 @@ export function Topbar({
     const t = setInterval(load, 20000);
     return () => clearInterval(t);
   }, []);
+
+  // Membuka Live Logs = pesan baru sudah dilihat.
+  useEffect(() => {
+    if (pathname?.startsWith("/logs")) markMessagesSeen();
+  }, [pathname, markMessagesSeen]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -118,16 +161,25 @@ export function Topbar({
         <div className="relative" ref={bellRef}>
           <Button variant="ghost" size="icon" onClick={() => setBellOpen((v) => !v)} aria-label="Notifikasi" className="relative">
             <Bell className="size-[18px]" />
-            {alerts.length > 0 && (
+            {(newToday > 0 || alerts.length > 0) && (
               <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-rose-500 font-mono text-[9px] font-bold text-white">
-                {alerts.length}
+                {newToday > 0 ? (newToday > 99 ? "99+" : newToday) : alerts.length}
               </span>
             )}
           </Button>
           {bellOpen && (
             <div className="absolute right-0 top-11 z-50 w-80 rounded-xl border bg-popover p-2 shadow-lg">
               <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notifikasi realtime</p>
-              {alerts.length === 0 ? (
+              {newToday > 0 && (
+                <button
+                  onClick={() => { markMessagesSeen(); setBellOpen(false); router.push("/logs"); }}
+                  className="w-full rounded-lg px-2 py-2 text-left hover:bg-accent"
+                >
+                  <p className="text-sm font-medium text-emerald-500">{newToday} pesan baru hari ini</p>
+                  <p className="text-xs text-muted-foreground">Buka Live Logs untuk melihat pesan masuk terbaru.</p>
+                </button>
+              )}
+              {alerts.length === 0 && newToday === 0 ? (
                 <p className="px-2 py-3 text-sm text-muted-foreground">Tidak ada peringatan. Semua sesi terpantau normal.</p>
               ) : (
                 alerts.map((a) => (
