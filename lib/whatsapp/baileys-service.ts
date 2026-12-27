@@ -302,10 +302,11 @@ async function syncSessionIdentity(sock: any): Promise<void> {
       ...(needsPairedAt ? { pairedAt: new Date() } : {}),
     },
   }).catch(() => null);
-  // Hanya sesi nomor aktif yang WORKING; sesi nomor lain STOPPED agar
-  // pembaca sesi aktif selalu menunjuk ke pemilik soket sekarang.
+  // Hanya sesi nomor aktif yang WORKING; semua sesi BAILEYS lain
+  // STOPPED (termasuk sisa SCAN_QR_CODE/FAILED lama) agar tidak ada
+  // notifikasi maupun pembacaan yang menunjuk ke sesi nomor lain.
   await db.session.updateMany({
-    where: { engine: "BAILEYS", id: { not: session.id }, status: "WORKING" },
+    where: { engine: "BAILEYS", id: { not: session.id } },
     data: { status: "STOPPED" },
   }).catch(() => null);
   if (needsPairedAt) void bumpTodayVersion();

@@ -51,7 +51,12 @@ export function Topbar({
         const data = await apiFetch<{ sessions: SessionPublic[] }>("/api/status").catch(() => null);
         const sessions = (data as { sessions?: SessionPublic[] } | null)?.sessions ?? [];
         const next: AlertItem[] = [];
+        // Setiap nomor mempunyai sesi sendiri dan hanya satu yang aktif:
+        // bila ada sesi BAILEYS yang WORKING, sesi nomor lain yang belum
+        // login / gagal adalah keadaan normal — jangan beri notifikasi.
+        const hasWorkingBaileys = sessions.some((s) => s.engine === "BAILEYS" && s.status === "WORKING");
         for (const s of sessions) {
+          if (hasWorkingBaileys && s.engine === "BAILEYS" && s.status !== "WORKING") continue;
           if (s.status === "SCAN_QR_CODE") next.push({ id: s.id + "-qr", title: `Sesi ${s.name} menunggu scan QR`, message: "Buka halaman Sessions untuk memindai QR.", tone: "amber" });
           if (s.status === "FAILED") next.push({ id: s.id + "-failed", title: `Sesi ${s.name} gagal terhubung`, message: "Periksa sesi lalu restart dari halaman Sessions.", tone: "rose" });
         }
