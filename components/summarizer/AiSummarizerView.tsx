@@ -88,7 +88,9 @@ export function AiSummarizerView() {
       setGroups(g.groups);
       setSelectedGroupId((cur) => (cur && g.groups.some((gr) => gr.id === cur) ? cur : g.groups[0]?.id ?? ""));
       setSessions(s.sessions);
-      setPickerSessionId((cur) => cur || s.sessions[0]?.id || "");
+      // Default ke sesi yang sedang WORKING (nomor login aktif) —
+      // aktivasi grup harus masuk ke sesi itulah, bukan sesi pertama.
+      setPickerSessionId((cur) => cur || s.sessions.find((x) => x.status === "WORKING")?.id || s.sessions[0]?.id || "");
       setScheduleTimes(Object.fromEntries(g.groups.map((gr) => [gr.id, cronToTime(gr.scheduleCron)])));
       setReports(r.reports);
       setSelectedReportId((cur) => cur ?? r.reports[0]?.id ?? null);

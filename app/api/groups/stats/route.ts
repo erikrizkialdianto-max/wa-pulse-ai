@@ -30,10 +30,11 @@ export async function GET(req: Request) {
     }),
   ]);
 
-  // Sama seperti /api/groups: saat soket terhubung hanya grup nomor
-  // aktif yang masuk kartu digest, dengan nama asli WhatsApp.
+  // Sama seperti /api/groups: query di atas sudah terbatas sesi aktif +
+  // terpantau; peta live hanya untuk menimpa nama JID mentah (tanpa
+  // menyaring — daftar live sesaat bisa parsial setelah reconnect).
   const live = await getLiveGroupNameMap().catch(() => null);
-  const visibleGroups = !live ? groups : groups.filter((g) => live.has(g.groupJid));
+  const visibleGroups = groups;
   const digests = await Promise.all(
     visibleGroups.map(async (g) => ({
       groupId: g.id,
