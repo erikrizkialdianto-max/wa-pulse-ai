@@ -4,7 +4,8 @@ import { todayWib } from "@/lib/today";
 import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getGroupStats, getLatestDigest, listImportantMessages } from "@/lib/group-summary-service";
-import { getBaileysPairedAt } from "@/lib/repositories/sessions";
+import { getActiveBaileysSession, getBaileysPairedAt } from "@/lib/repositories/sessions";
+import { getLiveGroupNameMap } from "@/lib/whatsapp/baileys-service";
 
 /**
  * Statistik cepat dashboard (/aiapp): 1 query SQL agregat + digest
@@ -17,20 +18,29 @@ export async function GET(req: Request) {
 
   const groupJid = new URL(req.url).searchParams.get("groupJid") || undefined;
   const day = todayWib().key;
-  const pairedAt = await getBaileysPairedAt();
+  const active = await getActiveBaileysSession().catch(() => null);
+  const pairedAt = active?.pairedAt ?? (await getBaileysPairedAt());
   const [stats, important, groups] = await Promise.all([
-    cachedToday(`stats:${day}:${pairedAt?.toISOString() ?? "-"}:${groupJid ?? "all"}`, () => getGroupStats(groupJid, pairedAt)).catch(() => null),
-    listImportantMessages(groupJid, 10, pairedAt).catch(() => []),
+    cachedToday(`stats:${day}:${active?.id ?? "-"}:${pairedAt?.toISOString() ?? "-"}:${groupJid ?? "all"}`, () => getGroupStats(groupJid, pairedAt, active?.id ?? null)).catch(() => null),
+    listImportantMessages(groupJid, 10, pairedAt, active?.id ?? null).catch(() => []),
     db.groupConfig.findMany({
+      where: active ? { sessionId: active.id } : undefined,
       select: { id: true, groupName: true, groupJid: true },
       orderBy: { groupName: "asc" },
     }),
   ]);
 
+  // Sama seperti /api/groups: saat soket terhubung hanya grup nomor
+  // aktif yang masuk kartu digest, dengan nama asli WhatsApp.
+  const live = await getLiveGroupNameMap().catch(() => null);
+  const visibleGroups = !live ? groups : groups.filter((g) => live.has(g.groupJid));
   const digests = await Promise.all(
-    groups.map(async (g) => ({
+    visibleGroups.map(async (g) => ({
       groupId: g.id,
-      groupName: g.groupName,
+      groupName:
+        String(g.groupName).endsWith("@g.us") && live?.get(g.groupJid)
+          ? (live.get(g.groupJid) as string)
+          : g.groupName,
       groupJid: g.groupJid,
       digest: await getLatestDigest(g.id).catch(() => null),
     })),

@@ -4,13 +4,30 @@ import { requireApiAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { normalizeRecipient } from "@/lib/phone";
 import { listGroupsWithSession, upsertGroup } from "@/lib/repositories/groups";
-import { syncGroupHistory } from "@/lib/whatsapp/baileys-service";
+import { getLiveGroupNameMap, syncGroupHistory } from "@/lib/whatsapp/baileys-service";
+import { getActiveBaileysSession } from "@/lib/repositories/sessions";
 
 export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
   if (denied) return denied;
   const groups = await listGroupsWithSession();
-  return NextResponse.json({ groups });
+  // Isolasi per nomor: bila soket terhubung, hanya grup nomor aktif yang
+  // ditampilkan, dengan nama asli dari WhatsApp (bukan JID mentah).
+  // Konfigurasi nomor sebelumnya tetap di DB dan muncul lagi bila
+  // nomor itu yang aktif. Soket offline: tampilkan semua seperti biasa.
+  const live = await getLiveGroupNameMap();
+  const active = await getActiveBaileysSession().catch(() => null);
+  const ownSession = active ? groups.filter((g) => g.sessionId === active.id || g.session.engine !== "BAILEYS") : groups;
+  const visible = !live
+    ? ownSession
+    : ownSession
+        .filter((g) => g.session.engine !== "BAILEYS" || live.has(g.groupJid))
+        .map((g) =>
+          String(g.groupName).endsWith("@g.us") && live.get(g.groupJid)
+            ? { ...g, groupName: live.get(g.groupJid) as string }
+            : g,
+        );
+  return NextResponse.json({ groups: visible });
 }
 
 const createSchema = z.object({

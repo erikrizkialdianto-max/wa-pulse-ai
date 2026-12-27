@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { findGroupBySessionAndJid, upsertGroup } from "@/lib/repositories/groups";
 import { findContactName, findContactPair, queueContact } from "@/lib/repositories/contacts";
 import { countByGroup, findOldestStored, storeMessage as storeMessageRecord } from "@/lib/repositories/messages";
-import { findFirstBaileysSession } from "@/lib/repositories/sessions";
+import { findFirstBaileysSession, findSessionByPhone } from "@/lib/repositories/sessions";
 import { analyzeMediaWithVision } from "@/lib/ai";
 import { detectMedia, unwrapMessageContent } from "@/lib/media-detect";
 import { getSettings } from "@/lib/settings";
@@ -186,6 +186,77 @@ function isCurrentSock(sock: any): boolean {
  *  membuat endpoint dashboard ikut menunggu. */
 const groupConfigCache = new Map<string, { group: any; at: number }>();
 
+/**
+ * Cache sesi aktif per nomor: setiap nomor bot mempunyai Session
+ * sendiri. Resolusi dari nomor soket; nomor baru dibuatkan sesi baru
+ * dan settingan grupnya disalin otomatis dari sesi nomor pertama
+ * (nomor bot awal), tidak perlu diatur manual per nomor.
+ */
+let activeSessionCache: { phone: string; session: any } | null = null;
+
+async function resolveActiveSession(sock?: any): Promise<any | null> {
+  const phone = phoneOfSock(sock) || state().activePhone || phoneDigitsOf(state().meId);
+  if (!phone) return findFirstBaileysSession().catch(() => null);
+  if (activeSessionCache?.phone === phone) return activeSessionCache.session;
+  const existing = await findSessionByPhone(phone).catch(() => null);
+  if (existing) {
+    activeSessionCache = { phone, session: existing };
+    return existing;
+  }
+  // Sesi baru untuk nomor ini: nama unik dari 4 digit terakhir nomor.
+  let name = `bot-${phone.slice(-4)}`;
+  for (let i = 2; await db.session.findFirst({ where: { name }, select: { id: true } }).catch(() => null); i++) {
+    name = `bot-${phone.slice(-4)}-${i}`;
+  }
+  const created = await db.session.create({
+    data: {
+      name,
+      engine: "BAILEYS",
+      bridgeSessionId: "default",
+      phoneNumber: phone,
+      status: "WORKING",
+      pairedAt: new Date(),
+    },
+  }).catch(() => null);
+  if (!created) return findFirstBaileysSession().catch(() => null);
+  // Salin settingan grup dari sesi nomor pertama (bot awal): jadwal,
+  // penerima, prompt, auto-ringkasan per grupJid yang sama.
+  const reference = await findFirstBaileysSession().catch(() => null);
+  if (reference && reference.id !== created.id) {
+    const refGroups = await db.groupConfig.findMany({ where: { sessionId: reference.id } }).catch(() => []);
+    for (const g of refGroups) {
+      await upsertGroup(created.id, g.groupJid, {
+        groupName: g.groupName,
+        isAutoSummarize: g.isAutoSummarize,
+        scheduleCron: g.scheduleCron,
+        targetRecipient: g.targetRecipient,
+        customPrompt: g.customPrompt,
+      }).catch(() => null);
+    }
+  }
+  activeSessionCache = { phone, session: created };
+  return created;
+}
+
+/** Terapkan nama grup asli dari metadata WhatsApp ke konfigurasi + cache. */
+async function applyGroupSubject(jid: string, subject: string, sessionId?: string | null): Promise<void> {
+  const name = subject.trim();
+  if (!name) return;
+  const entry = state().groups.find((g) => g.id === jid);
+  if (entry) entry.name = name;
+  const sid = sessionId ?? (await resolveActiveSession(state().sock).catch(() => null))?.id;
+  if (sid) void upsertGroup(sid, jid, { groupName: name }).catch(() => null);
+}
+
+/** Ambil metadata satu grup untuk memastikan namanya asli (bukan JID). */
+async function resolveGroupName(sock: any, jid: string, sessionId?: string | null): Promise<void> {
+  const meta = await sock.groupMetadata(jid).catch(() => null);
+  if (meta?.subject) {
+    state().groupMetaCache.set(jid, { meta, at: Date.now() });
+    await applyGroupSubject(jid, String(meta.subject), sessionId);
+  }
+}
+
 /** Semua grup nomor aktif otomatis masuk pemantauan: buat GroupConfig
  *  bila belum ada (nama dari metadata grup bila tersedia). */
 async function ensureGroupConfig(sessionId: string, jid: string) {
@@ -201,60 +272,64 @@ async function ensureGroupConfig(sessionId: string, jid: string) {
   const name = String(meta?.subject || meta?.name || "").trim() || jid;
   const created = await upsertGroup(sessionId, jid, { groupName: name });
   groupConfigCache.set(cacheKey, { group: created, at: Date.now() });
+  // Nama masih JID mentah: cari nama aslinya dari metadata grup di latar.
+  if (name === jid && state().sock && isCurrentSock(state().sock)) {
+    void resolveGroupName(state().sock, jid, sessionId).catch(() => null);
+  }
   return created;
 }
 
 async function syncSessionIdentity(sock: any): Promise<void> {
-  // Pairing ulang (nomor baru) memakai ulang sesi BAILEYS pertama —
-  // nomornya diperbarui, tidak dibuat sesi baru. Bila belum ada sama
-  // sekali, buat satu sesi default. Nomor yang terhubung sekarang
-  // menjadi pemilik soket aktif (activePhone); grupnya dibuatkan
-  // GroupConfig otomatis di refreshGroups.
+  // Alur latar: QR login -> soket terhubung sebagai nomor tertentu ->
+  // sesi milik nomor itulah yang aktif dan dibaca dashboard. Setiap
+  // nomor mempunyai Session sendiri; nomor baru dibuatkan sesi baru
+  // (settingan grup disalin dari sesi nomor pertama), nomor lama yang
+  // login lagi memakai sesinya sendiri. Bila nomor belum terbaca dari
+  // soket, pakai sesi pertama seperti sebelumnya.
   const phone = phoneOfSock(sock) || null;
   if (phone) state().activePhone = phone;
-  const session = await findFirstBaileysSession().catch(() => null);
-  if (!session) {
-    await db.session.create({
-      data: {
-        name: "Default",
-        engine: "BAILEYS",
-        bridgeSessionId: "default",
-        phoneNumber: phone,
-        status: "WORKING",
-        pairedAt: phone ? new Date() : undefined,
-      },
-    }).catch(() => null);
-  } else {
-    // Nomor berganti: mulai sesi data baru — pairedAt menjadi batas
-    // bawah tampilan hari ini, dan cache hari ini di-invalidasi.
-    // pairedAt masih null hanya sebelum kolom ini ada: isi sekali agar
-    // rekaman nomor sebelumnya tidak tercampur (data lama tetap bisa
-    // dibuka lewat pencarian / tanggal lampau).
-    const numberChanged = Boolean(session.phoneNumber && phone && session.phoneNumber !== phone);
-    const firstPairedAt = Boolean(phone && !session.pairedAt);
-    await db.session.update({
-      where: { id: session.id },
-      data: {
-        phoneNumber: phone ?? undefined,
-        status: "WORKING",
-        bridgeSessionId: "default",
-        ...(numberChanged || firstPairedAt ? { pairedAt: new Date() } : {}),
-      },
-    }).catch(() => null);
-    if (numberChanged || firstPairedAt) void bumpTodayVersion();
-  }
+  const session = await resolveActiveSession(sock).catch(() => null);
+  if (!session) return;
+  // pairedAt sesi ini: terisi saat sesi dibuat; sesi warisan yang belum
+  // punya diisi sekali agar rekaman sebelum titik ini tidak tercampur.
+  const needsPairedAt = Boolean(phone && !session.pairedAt);
+  await db.session.update({
+    where: { id: session.id },
+    data: {
+      phoneNumber: phone ?? undefined,
+      status: "WORKING",
+      bridgeSessionId: "default",
+      ...(needsPairedAt ? { pairedAt: new Date() } : {}),
+    },
+  }).catch(() => null);
+  // Hanya sesi nomor aktif yang WORKING; sesi nomor lain STOPPED agar
+  // pembaca sesi aktif selalu menunjuk ke pemilik soket sekarang.
+  await db.session.updateMany({
+    where: { engine: "BAILEYS", id: { not: session.id }, status: "WORKING" },
+    data: { status: "STOPPED" },
+  }).catch(() => null);
+  if (needsPairedAt) void bumpTodayVersion();
 }
 
 /** Panen pasangan nomor<->LID peserta via groupMetadata, di latar dan
  *  di-throttle per grup (1 jam) agar refresh grup tidak menunggu
  *  ratusan panggilan metadata — kini semua grup ikut dipanen. */
 async function harvestGroupParticipants(sock: any, jids: string[]): Promise<void> {
+  const session = await resolveActiveSession(sock).catch(() => null);
   for (const jid of jids) {
     if (!isCurrentSock(sock)) return;
     const last = lastParticipantHarvestAt.get(jid) ?? 0;
     if (Date.now() - last < 60 * 60_000) continue;
     lastParticipantHarvestAt.set(jid, Date.now());
     const meta = await sock.groupMetadata(jid).catch(() => null);
+    // Nama grup otomatis dari metadata WhatsApp: perbarui konfigurasi
+    // dan cache daftar grup agar tidak ada nama mentah berupa JID.
+    const subject = String(meta?.subject ?? "").trim();
+    if (subject) {
+      if (session) void upsertGroup(session.id, jid, { groupName: subject }).catch(() => null);
+      const entry = state().groups.find((g) => g.id === jid);
+      if (entry) entry.name = subject;
+    }
     for (const pt of (meta?.participants ?? []) as any[]) {
       const pnJid = String(pt?.phoneNumber ?? (String(pt?.id ?? "").endsWith("@s.whatsapp.net") ? pt.id : ""));
       const lidJid = String(pt?.lid ?? (String(pt?.id ?? "").endsWith("@lid") ? pt.id : ""));
@@ -265,10 +340,39 @@ async function harvestGroupParticipants(sock: any, jids: string[]): Promise<void
   }
 }
 
+// Throttle + dedupe fetch massal grup: WhatsApp membalas rate-overlimit
+// bila groupFetchAllParticipating dipanggil tiap request halaman.
+// Maksimal satu fetch per 60 detik; panggilan lain memakai cache.
+let groupsFetchInFlight: Promise<any[]> | null = null;
+let lastGroupsFetchAt = 0;
+
+async function fetchAllGroupsThrottled(sock: any): Promise<any[]> {
+  if (groupsFetchInFlight) return groupsFetchInFlight;
+  if (Date.now() - lastGroupsFetchAt < 60_000 && state().groups.length > 0) {
+    return state().groups.map((g) => ({ id: g.id, subject: g.name, participants: {} }));
+  }
+  groupsFetchInFlight = (async () => {
+    try {
+      const all = await sock.groupFetchAllParticipating();
+      lastGroupsFetchAt = Date.now();
+      return Object.values(all);
+    } catch (e) {
+      // Percobaan gagal (mis. rate-overlimit) juga menahan retry 60 dtk
+      // selama cache grup terakhir masih ada.
+      if (state().groups.length > 0) lastGroupsFetchAt = Date.now();
+      throw e;
+    } finally {
+      groupsFetchInFlight = null;
+    }
+  })();
+  return groupsFetchInFlight;
+}
+
 async function refreshGroups(sock: any, syncDb = false) {
   try {
-    const all = await sock.groupFetchAllParticipating();
+    const all = await fetchAllGroupsThrottled(sock);
     const now = Date.now();
+    const needsMeta = new Set<string>();
     const groups = Object.values(all).map((g: any) => {
       state().groupMetaCache.set(g.id as string, { meta: g, at: now });
       // Panen pasangan nomor<->LID seluruh peserta ke WaContact agar
@@ -284,15 +388,22 @@ async function refreshGroups(sock: any, syncDb = false) {
             pushName: null,
             source: "group",
           });
+        } else if (String(p?.id ?? "").endsWith("@lid")) {
+          needsMeta.add(g.id as string);
         }
       }
+      if (!String(g.subject || g.name || "").trim()) needsMeta.add(g.id as string);
       return {
         id: g.id as string,
         name: (g.subject || g.name || "") as string,
         participants: Object.keys(g.participants ?? {}).length,
       };
     });
-    state().groups = groups;
+    // Hasil kosong sesaat setelah reconnect tidak menimpa cache grup
+    // terakhir yang valid (fetch massal kadang menolak saat sync awal).
+    if (groups.length > 0 || state().groups.length === 0) {
+      state().groups = groups;
+    }
     if (syncDb && isCurrentSock(sock)) {
       await syncSessionIdentity(sock).catch((e) =>
         console.warn("[baileys-internal] sinkron identitas sesi gagal:", e instanceof Error ? e.message : e),
@@ -300,7 +411,7 @@ async function refreshGroups(sock: any, syncDb = false) {
       // Semua grup nomor aktif otomatis terpantau: buat/perbarui
       // GroupConfig tiap grup (nama saja; jadwal/penerima yang sudah
       // diatur pengguna tidak ditimpa). Batch 20 agar tidak membanjiri DB.
-      const session = await findFirstBaileysSession().catch(() => null);
+      const session = await resolveActiveSession(sock).catch(() => null);
       if (session && isCurrentSock(sock)) {
         for (let i = 0; i < groups.length; i += 20) {
           await Promise.all(
@@ -311,10 +422,14 @@ async function refreshGroups(sock: any, syncDb = false) {
         }
       }
     }
-    // Panen peserta di latar (tidak memblokir daftar grup).
-    void harvestGroupParticipants(sock, groups.map((g) => g.id));
-  } catch {
-    /* grup diisi ulang nanti */
+    // Panen metadata hanya untuk grup yang benar-benar perlu (nama
+    // kosong / peserta LID tanpa nomor) — menghindari rate-overlimit WA.
+    void harvestGroupParticipants(sock, [...needsMeta]);
+  } catch (e) {
+    console.warn(
+      "[baileys-internal] refreshGroups gagal (cache grup dipertahankan):",
+      e instanceof Error ? e.message : e,
+    );
   }
 }
 
@@ -325,7 +440,7 @@ async function storeMessage(msg: any, sock?: any, skipMedia = false): Promise<bo
   const key = msg?.key;
   const jid: string | undefined = key?.remoteJid;
   if (!jid || !key?.id || !jid.endsWith("@g.us")) return false;
-  const session = await findFirstBaileysSession();
+  const session = await resolveActiveSession(sock);
   if (!session) return false;
   // Semua grup otomatis terbaca: grup baru langsung dibuatkan konfigurasi
   // dan pesannya disimpan, tanpa menunggu diaktifkan manual.
@@ -547,7 +662,7 @@ async function handleIncoming(sock: any) {
 export async function syncGroupHistory(jid: string, count = 100): Promise<number> {
   const s = state();
   if (!s.sock || s.status !== "WORKING") return 0;
-  const session = await findFirstBaileysSession().catch(() => null);
+  const session = await resolveActiveSession(s.sock).catch(() => null);
   if (!session) return 0;
 
   // Baileys v7: fetchMessageHistory(count, oldestMsgKey, oldestMsgTimestamp)
@@ -595,7 +710,7 @@ export async function backfillGroupSenders(jid: string, count = 500): Promise<nu
     await new Promise((r) => setTimeout(r, 2000));
   }
   if (!s.sock || s.status !== "WORKING") return 0;
-  const session = await findFirstBaileysSession().catch(() => null);
+  const session = await resolveActiveSession(s.sock).catch(() => null);
   if (!session) return 0;
   const newest = await db.messageLog.findFirst({
     where: { sessionId: session.id, groupJid: jid, externalId: { not: null } },
@@ -866,6 +981,21 @@ export async function logoutBaileys() {
   s.lastStartAt = 0;
   s.failCount = 0;
   void ensureBaileysStarted();
+}
+
+/**
+ * Peta JID -> nama grup yang HIDUP di soket nomor aktif sekarang, atau
+ * null bila soket belum terhubung. Dipakai daftar grup dashboard agar
+ * hanya grup nomor aktif yang tampil (konfigurasi nomor sebelumnya
+ * yang sudah tidak diikuti tidak ikut tercampur), dengan nama asli
+ * dari WhatsApp — bukan JID mentah.
+ */
+export async function getLiveGroupNameMap(): Promise<Map<string, string> | null> {
+  const s = state();
+  if (s.status !== "WORKING" || !s.sock) return null;
+  const groups = await getInternalGroups().catch(() => []);
+  if (!groups.length) return null;
+  return new Map(groups.map((g) => [g.id, g.name || g.id]));
 }
 
 export async function getInternalGroups(): Promise<InternalGroup[]> {

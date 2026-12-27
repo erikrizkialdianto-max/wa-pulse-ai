@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Download, Eye, Loader2, Send, Sparkles } from "lucide-react";
+import { Copy, Download, Eye, Loader2, Search, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
 import { toPlainPhoneInput } from "@/lib/phone";
@@ -64,10 +64,19 @@ export function AiSummarizerView() {
   const [sessions, setSessions] = useState<SessionPublic[]>([]);
   const [pickerSessionId, setPickerSessionId] = useState("");
   const [remoteGroups, setRemoteGroups] = useState<RemoteGroup[]>([]);
+  const [groupQuery, setGroupQuery] = useState("");
   const [groupsMsg, setGroupsMsg] = useState("");
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [manualTime, setManualTime] = useState("17:00");
   const [scheduleTimes, setScheduleTimes] = useState<Record<string, string>>({});
+
+  // Daftar grup pemilih: selalu A–Z menurut nama, terfilter pencarian.
+  const visibleRemoteGroups = useMemo(() => {
+    const q = groupQuery.trim().toLowerCase();
+    return remoteGroups
+      .filter((rg) => !q || rg.name.toLowerCase().includes(q) || rg.id.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name, "id", { sensitivity: "base" }));
+  }, [remoteGroups, groupQuery]);
 
   const load = async () => {
     try {
@@ -395,8 +404,28 @@ export function AiSummarizerView() {
           </p>
           {groupsMsg && <p className="text-xs text-muted-foreground">{groupsMsg}</p>}
           {remoteGroups.length > 0 && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={groupQuery}
+                onChange={(e) => setGroupQuery(e.target.value)}
+                placeholder="Cari nama grup atau ID grup…"
+                aria-label="Cari grup"
+                className="pl-9"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {visibleRemoteGroups.length} dari {remoteGroups.length} grup · urut A–Z
+              </p>
+            </div>
+          )}
+          {remoteGroups.length > 0 && visibleRemoteGroups.length === 0 && (
+            <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              Tidak ada grup yang cocok dengan “{groupQuery}”.
+            </p>
+          )}
+          {visibleRemoteGroups.length > 0 && (
             <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              {remoteGroups.map((rg) => (
+              {visibleRemoteGroups.map((rg) => (
                 <div key={rg.id} className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{rg.name}</p>

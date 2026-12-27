@@ -23,8 +23,31 @@ export function findFirstBaileysSession() {
   });
 }
 
+/** Sesi milik satu nomor bot tertentu (isolasi per nomor). */
+export function findSessionByPhone(phoneNumber: string) {
+  return db.session.findFirst({
+    where: { engine: "BAILEYS", phoneNumber },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+/**
+ * Sesi BAILEYS yang sedang aktif: yang berstatus WORKING, terbaru
+ * diperbarui bila ada sisa WORKING lama. Null bila tidak ada yang aktif.
+ */
+export function getActiveBaileysSession() {
+  return db.session.findFirst({
+    where: { engine: "BAILEYS", status: "WORKING" },
+    orderBy: { updatedAt: "desc" },
+  });
+}
+
 /** Awal pairing nomor bot aktif (null bila belum tercatat / nomor sama sejak sebelum kolom ada). */
 export async function getBaileysPairedAt(): Promise<Date | null> {
+  const active = await getActiveBaileysSession()
+    .then((s) => s?.pairedAt ?? null)
+    .catch(() => null);
+  if (active) return active;
   const s = await db.session
     .findFirst({
       where: { engine: "BAILEYS" },
