@@ -6,9 +6,10 @@ export function todayWib(now = new Date()) {
 }
 
 /**
- * Awal tampilan hari ini untuk nomor bot aktif: tidak sebelum pairing
- * nomor sekarang (pairedAt). Rekaman nomor sebelumnya pada hari yang
- * sama tidak ikut tampil — isolasi per nomor tanpa menghapus data.
+ * Awal tampilan hari ini untuk nomor bot aktif: tidak sebelum awal hari
+ * pairing nomor sekarang (pairedAt disimpan sebagai 00.00 WIB hari
+ * pairing). Isolasi utama antar nomor adalah sessionId; pairedAt
+ * menjaga sesi warisan yang pernah dipakai berganti nomor.
  */
 export function todayStartFor(pairedAt: Date | null | undefined, now = new Date()): Date {
   const start = todayWib(now).start;

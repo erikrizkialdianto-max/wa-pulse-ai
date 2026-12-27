@@ -18,12 +18,21 @@ export async function GET(req: Request) {
 
   const sessions = await db.session.findMany({ orderBy: { createdAt: "asc" } });
   const today = await jakartaDayRange(0);
-  // Hari ini untuk nomor aktif saja: tidak sebelum pairing nomor sekarang.
-  const pairedAt = sessions.find((s) => s.engine === "BAILEYS")?.pairedAt ?? null;
+  // Hari ini untuk nomor aktif saja: tidak sebelum pairing nomor sekarang,
+  // dan hanya pesan sesi nomor aktif yang dihitung.
+  const activeSession = sessions
+    .filter((s) => s.engine === "BAILEYS" && s.status === "WORKING")
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0] ?? null;
+  const pairedAt = activeSession?.pairedAt ?? null;
   const todayStart = pairedAt && pairedAt > today.start ? pairedAt : today.start;
   const executedWhere = { group: { session: { status: { not: "STOPPED" as const } } } };
   const [messagesToday, summariesTotal, executedCount, sentCount] = await Promise.all([
-    db.messageLog.count({ where: { timestamp: { gte: todayStart, lt: today.end } } }),
+    db.messageLog.count({
+      where: {
+        timestamp: { gte: todayStart, lt: today.end },
+        ...(activeSession ? { sessionId: activeSession.id } : {}),
+      },
+    }),
     db.summaryReport.count(),
     // Hanya laporan yang benar-benar dieksekusi: sesi pemiliknya tidak STOPPED.
     // Dua count agregat di DB, bukan memuat semua baris laporan ke memori.

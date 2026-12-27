@@ -58,6 +58,8 @@ export function LiveLogsView() {
     let alive = true;
     const load = async () => {
       try {
+        // Default API: hari ini 00.00–24.00 WIB (backlog sync-history
+        // hari ini termasuk karena batas pairing = awal hari).
         const params = new URLSearchParams({ limit: "200" });
         if (groupFilter !== "ALL") params.set("groupJid", groupFilter);
         if (filter !== "ALL") params.set("type", filter);

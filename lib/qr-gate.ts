@@ -77,23 +77,20 @@ async function computeQrGateState(): Promise<QrGateState> {
       // (tepat setelah pairing, pool sedang diserbu panen kontak/history).
       if (phoneNumber) {
         void (async () => {
-          const first = await db.session.findFirst({
-            where: { engine: "BAILEYS" },
+          // Setiap nomor mempunyai Session sendiri: gerbang hanya
+          // menandai sesi MILIK nomor ini sebagai WORKING. Pembuatan
+          // sesi baru (beserta salinan settingannya) adalah tugas
+          // syncSessionIdentity di layanan Baileys saat soket terbuka —
+          // di sini tidak pernah menimpa nomor sesi lain.
+          const mine = await db.session.findFirst({
+            where: { engine: "BAILEYS", phoneNumber },
             orderBy: { createdAt: "asc" },
-            select: { id: true, phoneNumber: true },
+            select: { id: true },
           }).catch(() => null);
-          if (!first) return;
-          // Nomor berganti dari yang tercatat: pairedAt ikut bergerak
-          // (batas bawah data sesi nomor baru). Nomor sama: tidak disentuh.
-          const numberChanged = Boolean(first.phoneNumber && first.phoneNumber !== phoneNumber);
+          if (!mine) return;
           await db.session.update({
-            where: { id: first.id },
-            data: {
-              bridgeSessionId: working.id,
-              phoneNumber,
-              status: "WORKING",
-              ...(numberChanged ? { pairedAt: new Date() } : {}),
-            },
+            where: { id: mine.id },
+            data: { bridgeSessionId: working.id, status: "WORKING" },
           }).catch(() => null);
         })().catch(() => null);
       }
@@ -102,8 +99,10 @@ async function computeQrGateState(): Promise<QrGateState> {
     connectedSince = null;
     const scanning = sessions.find((s) => s.status === "SCAN_QR_CODE" || s.status === "STARTING");
     if (scanning) {
+      // Hanya sesi yang sedang WORKING yang berubah statusnya — sesi
+      // nomor lain tidak ikut tersentuh saat satu nomor pairing ulang.
       void db.session.updateMany({
-        where: { bridgeSessionId: scanning.id },
+        where: { engine: "BAILEYS", status: "WORKING" },
         data: { status: "SCAN_QR_CODE" },
       }).catch(() => null);
       return { state: "scanning", qrDataUrl: scanning.qrDataUrl ?? null, sessionName: scanning.name, phoneNumber: null };

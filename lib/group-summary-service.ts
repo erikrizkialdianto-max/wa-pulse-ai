@@ -20,7 +20,7 @@ export interface GroupStats {
   topSenders: Array<{ name: string; count: number }>;
 }
 
-export async function getGroupStats(groupJid?: string, pairedAt?: Date | null): Promise<GroupStats> {
+export async function getGroupStats(groupJid?: string, pairedAt?: Date | null, sessionId?: string | null): Promise<GroupStats> {
   // Batas hari ini untuk nomor aktif: tidak sebelum pairing nomor sekarang.
   const todayStart = todayStartFor(pairedAt ?? null);
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
@@ -28,6 +28,7 @@ export async function getGroupStats(groupJid?: string, pairedAt?: Date | null): 
        SELECT "senderName", "messageType", "isImportant", timestamp
        FROM "MessageLog"
        WHERE ($1::text IS NULL OR "groupJid" = $1)
+         AND ($3::text IS NULL OR "sessionId" = $3)
      ),
      today AS (
        SELECT * FROM scoped WHERE timestamp >= $2::timestamp
@@ -52,6 +53,7 @@ export async function getGroupStats(groupJid?: string, pairedAt?: Date | null): 
        (SELECT to_jsonb(m) FROM media m) AS media_today`,
     groupJid ?? null,
     todayStart.toISOString(),
+    sessionId ?? null,
   );
   const r = rows[0] ?? {};
   const media = (r.media_today ?? {}) as Record<string, number>;
@@ -69,12 +71,13 @@ export async function getGroupStats(groupJid?: string, pairedAt?: Date | null): 
   };
 }
 
-export function listImportantMessages(groupJid?: string, take = 10, pairedAt?: Date | null) {
+export function listImportantMessages(groupJid?: string, take = 10, pairedAt?: Date | null, sessionId?: string | null) {
   return db.messageLog.findMany({
     where: {
       isImportant: true,
       timestamp: { gte: todayStartFor(pairedAt ?? null), lt: todayWib().end },
       ...(groupJid ? { groupJid } : {}),
+      ...(sessionId ? { sessionId } : {}),
     },
     orderBy: { timestamp: "desc" },
     take,
