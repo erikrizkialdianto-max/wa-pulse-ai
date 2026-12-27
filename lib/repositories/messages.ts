@@ -108,7 +108,12 @@ export async function storeMessage(data: {
   const saved = await db.messageLog.upsert({
     where: { sessionId_externalId: { sessionId: data.sessionId, externalId: data.externalId } },
     create: { ...data, contentHash: sha256Hex(data.content), isImportant: detectImportantMessage(data.content) },
-    update: {},
+    // Pesan yang sama terkirim ulang (mis. bundle history berikutnya):
+    // lengkapi media/catatan AI yang sebelumnya kosong, jangan timpa isi lain.
+    update: {
+      ...(data.mediaUrl ? { mediaUrl: data.mediaUrl } : {}),
+      ...(data.aiVisionNote ? { aiVisionNote: data.aiVisionNote, content: data.content } : {}),
+    },
   });
   if (data.timestamp >= todayWib().start) await bumpTodayVersion();
   return saved;

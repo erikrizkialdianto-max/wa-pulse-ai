@@ -476,13 +476,16 @@ async function storeMessage(msg: any, sock?: any, skipMedia = false): Promise<bo
     "";
 
   // Unduh media asli (foto/video/voice note/dokumen) ke storage agar
-  // rangkuman memakai isi aslinya, bukan sekadar caption. Dilewati untuk
-  // history-sync: backlog ribuan media lama (sebagian sudah kedaluwarsa)
-  // tidak boleh menahan proses saat soket pertama terhubung — pesan live
-  // tetap diunduh dan dianalisis seperti biasa.
+  // rangkuman memakai isi aslinya, bukan sekadar caption. Untuk
+  // history-sync, media LAMPau dilewati (backlog ribuan media lama,
+  // sebagian sudah kedaluwarsa, tidak boleh menahan proses saat soket
+  // pertama terhubung); media HARI INI tetap diunduh + dianalisis —
+  // bundle pula yang membawa media hari ini saat pairing ulang.
+  const msgTimeMs = Number(msg.messageTimestamp ?? Date.now() / 1000) * 1000;
+  const skipPastMedia = skipMedia && msgTimeMs < todayWib().start.getTime();
   let mediaUrl: string | null = null;
   let aiVisionNote: string | null = null;
-  if (!skipMedia && detected.type !== "TEXT" && downloadMediaMessage) {
+  if (!skipPastMedia && detected.type !== "TEXT" && downloadMediaMessage) {
     try {
       // Argumen ke-2 BUKAN jenis media — di Baileys v7 itu format output:
       // 'buffer' mengumpulkan stream jadi Buffer (jenis media diturunkan
