@@ -608,7 +608,7 @@ async function storeMessage(msg: any, sock?: any, skipMedia = false): Promise<bo
       source: "live",
     });
   }
-  await storeMessageRecord({
+  const saved = await storeMessageRecord({
     sessionId: session.id,
     groupConfigId: group.id,
     groupJid: jid,
@@ -621,7 +621,9 @@ async function storeMessage(msg: any, sock?: any, skipMedia = false): Promise<bo
     aiVisionNote,
     timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000),
   }).catch(() => null);
-  return true;
+  // Jujur terhadap kegagalan DB (mis. PostgreSQL mati): log handler
+  // menampilkan tersimpan=false, bukan true semu.
+  return saved !== null;
 }
 
 async function handleIncoming(sock: any) {
