@@ -24,7 +24,7 @@ export async function GET(req: Request) {
     cachedToday(`stats:${day}:${active?.id ?? "-"}:${pairedAt?.toISOString() ?? "-"}:${groupJid ?? "all"}`, () => getGroupStats(groupJid, pairedAt, active?.id ?? null)).catch(() => null),
     listImportantMessages(groupJid, 10, pairedAt, active?.id ?? null).catch(() => []),
     db.groupConfig.findMany({
-      where: active ? { sessionId: active.id } : undefined,
+      where: active ? { sessionId: active.id, isMonitored: true } : { isMonitored: true },
       select: { id: true, groupName: true, groupJid: true },
       orderBy: { groupName: "asc" },
     }),

@@ -6,6 +6,7 @@ import { normalizeRecipient } from "@/lib/phone";
 
 const patchSchema = z.object({
   groupName: z.string().min(1).max(160).optional(),
+  isMonitored: z.boolean().optional(),
   isAutoSummarize: z.boolean().optional(),
   scheduleCron: z.string().max(64).optional(),
   targetRecipient: z.string().max(64).nullable().optional(),

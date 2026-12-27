@@ -175,6 +175,7 @@ export function AiSummarizerView() {
           sessionId: pickerSessionId,
           groupJid: rg.id,
           groupName: rg.name,
+          isMonitored: true,
           isAutoSummarize: false,
           scheduleCron: cronFromTime(manualTime),
         }),
@@ -190,7 +191,12 @@ export function AiSummarizerView() {
   const deactivateGroup = async (rg: RemoteGroup) => {
     if (!rg.config) return;
     try {
-      await apiFetch(`/api/groups/${rg.config.id}`, { method: "DELETE" });
+      // Nonaktifkan saja (konfigurasi & riwayatnya tidak dihapus).
+      await apiFetch(`/api/groups/${rg.config.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isMonitored: false }),
+      });
       toast.success(`Grup ${rg.name} berhenti dipantau`);
       await load();
       await loadRemoteGroups(pickerSessionId);

@@ -230,6 +230,7 @@ async function resolveActiveSession(sock?: any): Promise<any | null> {
     for (const g of refGroups) {
       await upsertGroup(created.id, g.groupJid, {
         groupName: g.groupName,
+        isMonitored: g.isMonitored,
         isAutoSummarize: g.isAutoSummarize,
         scheduleCron: g.scheduleCron,
         targetRecipient: g.targetRecipient,
@@ -273,7 +274,9 @@ async function ensureGroupConfig(sessionId: string, jid: string) {
   }
   const meta = state().groupMetaCache.get(jid)?.meta;
   const name = String(meta?.subject || meta?.name || "").trim() || jid;
-  const created = await upsertGroup(sessionId, jid, { groupName: name });
+  // Temuan otomatis dari pesan: belum "aktif dipantau" sampai pengguna
+  // menekan Aktifkan & Pantau — karenanya tidak tampil di Monitoring.
+  const created = await upsertGroup(sessionId, jid, { groupName: name, isMonitored: false });
   groupConfigCache.set(cacheKey, { group: created, at: Date.now() });
   // Nama masih JID mentah: cari nama aslinya dari metadata grup di latar.
   if (name === jid && state().sock && isCurrentSock(state().sock)) {
@@ -324,8 +327,10 @@ async function harvestGroupParticipants(sock: any, jids: string[]): Promise<void
     if (!isCurrentSock(sock)) return;
     const last = lastParticipantHarvestAt.get(jid) ?? 0;
     if (Date.now() - last < 60 * 60_000) continue;
-    lastParticipantHarvestAt.set(jid, Date.now());
     const meta = await sock.groupMetadata(jid).catch(() => null);
+    // Throttle hanya bila metadata berhasil diambil — gagal (mis.
+    // rate-overlimit) dicoba lagi pada refresh berikutnya.
+    if (meta) lastParticipantHarvestAt.set(jid, Date.now());
     // Nama grup otomatis dari metadata WhatsApp: perbarui konfigurasi
     // dan cache daftar grup agar tidak ada nama mentah berupa JID.
     const subject = String(meta?.subject ?? "").trim();
@@ -419,9 +424,18 @@ async function refreshGroups(sock: any, syncDb = false) {
       if (session && isCurrentSock(sock)) {
         for (let i = 0; i < groups.length; i += 20) {
           await Promise.all(
-            groups.slice(i, i + 20).map((g) =>
-              upsertGroup(session.id, g.id, { groupName: g.name || g.id }).catch(() => null),
-            ),
+            groups.slice(i, i + 20).map(async (g) => {
+              const existing = await findGroupBySessionAndJid(session.id, g.id).catch(() => null);
+              if (!existing) {
+                // Grup live baru: temuan otomatis, belum terpantau.
+                return upsertGroup(session.id, g.id, { groupName: g.name || g.id, isMonitored: false }).catch(() => null);
+              }
+              // Lama: perbarui nama saja bila masih mentah/berubah.
+              if (g.name && existing.groupName !== g.name) {
+                return upsertGroup(session.id, g.id, { groupName: g.name }).catch(() => null);
+              }
+              return existing;
+            }),
           );
         }
       }
