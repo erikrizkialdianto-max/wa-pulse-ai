@@ -11,11 +11,12 @@ export async function GET(req: Request) {
   const denied = await requireApiAuth(req);
   if (denied) return denied;
   const groups = await listGroupsWithSession();
-  // Isolasi per nomor: bila soket terhubung, hanya grup nomor aktif yang
-  // ditampilkan, dengan nama asli dari WhatsApp (bukan JID mentah).
-  // Konfigurasi nomor sebelumnya tetap di DB dan muncul lagi bila
-  // nomor itu yang aktif. Soket offline: tampilkan semua seperti biasa.
-  const live = await getLiveGroupNameMap();
+  // Isolasi per nomor ditentukan oleh sesi aktif; nama asli dari
+  // WhatsApp dipakai menimpa nama JID mentah bila tersedia. Daftar
+  // live TIDAK dipakai menyaring: sesaat setelah reconnect daftar itu
+  // bisa parsial/rate-overlimit dan grup yang baru diaktifkan oleh
+  // pengguna tidak boleh hilang dari Monitoring karenanya.
+  const live = await getLiveGroupNameMap().catch(() => null);
   const active = await getActiveBaileysSession().catch(() => null);
   // Monitoring hanya menampilkan grup yang aktif dipantau pengguna;
   // temuan otomatis (isMonitored=false) tetap tersimpan isinya, tapi
@@ -24,13 +25,11 @@ export async function GET(req: Request) {
     .filter((g) => g.session.engine !== "BAILEYS" || g.isMonitored);
   const visible = !live
     ? ownSession
-    : ownSession
-        .filter((g) => g.session.engine !== "BAILEYS" || live.has(g.groupJid))
-        .map((g) =>
-          String(g.groupName).endsWith("@g.us") && live.get(g.groupJid)
-            ? { ...g, groupName: live.get(g.groupJid) as string }
-            : g,
-        );
+    : ownSession.map((g) =>
+        String(g.groupName).endsWith("@g.us") && live.get(g.groupJid)
+          ? { ...g, groupName: live.get(g.groupJid) as string }
+          : g,
+      );
   return NextResponse.json({ groups: visible });
 }
 
