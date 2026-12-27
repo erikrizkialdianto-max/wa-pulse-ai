@@ -230,7 +230,10 @@ async function resolveActiveSession(sock?: any): Promise<any | null> {
     for (const g of refGroups) {
       await upsertGroup(created.id, g.groupJid, {
         groupName: g.groupName,
-        isMonitored: g.isMonitored,
+        // Settingan grup tersalin, status terpantau TIDAK ikut: grup
+        // baru tampil di Monitoring hanya setelah diaktifkan pengguna
+        // di pemilih grup sesi ini.
+        isMonitored: false,
         isAutoSummarize: g.isAutoSummarize,
         scheduleCron: g.scheduleCron,
         targetRecipient: g.targetRecipient,
