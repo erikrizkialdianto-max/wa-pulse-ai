@@ -17,7 +17,11 @@ export async function GET(req: Request) {
   // nomor itu yang aktif. Soket offline: tampilkan semua seperti biasa.
   const live = await getLiveGroupNameMap();
   const active = await getActiveBaileysSession().catch(() => null);
-  const ownSession = active ? groups.filter((g) => g.sessionId === active.id || g.session.engine !== "BAILEYS") : groups;
+  // Monitoring hanya menampilkan grup yang aktif dipantau pengguna;
+  // temuan otomatis (isMonitored=false) tetap tersimpan isinya, tapi
+  // tidak muncul di daftar monitoring sampai diaktifkan.
+  const ownSession = (active ? groups.filter((g) => g.sessionId === active.id || g.session.engine !== "BAILEYS") : groups)
+    .filter((g) => g.session.engine !== "BAILEYS" || g.isMonitored);
   const visible = !live
     ? ownSession
     : ownSession
@@ -34,6 +38,7 @@ const createSchema = z.object({
   sessionId: z.string().min(1),
   groupJid: z.string().min(3),
   groupName: z.string().min(1).max(160),
+  isMonitored: z.boolean().optional(),
   isAutoSummarize: z.boolean().optional(),
   scheduleCron: z.string().max(64).optional(),
   targetRecipient: z.string().max(64).optional(),
@@ -48,6 +53,7 @@ export async function POST(req: Request) {
 
   const group = await upsertGroup(parsed.data.sessionId, parsed.data.groupJid, {
     groupName: parsed.data.groupName,
+    isMonitored: parsed.data.isMonitored ?? true,
     isAutoSummarize: parsed.data.isAutoSummarize,
     scheduleCron: parsed.data.scheduleCron,
     targetRecipient: normalizeRecipient(parsed.data.targetRecipient ?? null),

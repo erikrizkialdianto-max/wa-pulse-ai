@@ -57,6 +57,9 @@ model GroupConfig {
   session          Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   groupJid         String
   groupName        String
+  // Hanya grup yang diaktifkan pengguna (atau warisan konfigurasi lama)
+  // yang tampil di Monitoring; grup temuan otomatis = false.
+  isMonitored      Boolean       @default(true)
   isAutoSummarize  Boolean       @default(false)
   scheduleCron     String        @default("0 17 * * *")
   targetRecipient  String?

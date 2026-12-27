@@ -23,6 +23,7 @@ export interface GroupConfig {
   sessionId: string;
   groupJid: string;
   groupName: string;
+  isMonitored?: boolean;
   isAutoSummarize: boolean;
   scheduleCron: string;
   targetRecipient: string | null;

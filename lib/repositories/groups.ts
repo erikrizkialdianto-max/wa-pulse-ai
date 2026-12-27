@@ -36,7 +36,7 @@ export function findGroupBySessionAndJid(sessionId: string, groupJid: string) {
 export function upsertGroup(
   sessionId: string,
   groupJid: string,
-  fields: { groupName: string; isAutoSummarize?: boolean; scheduleCron?: string; targetRecipient?: string | null; customPrompt?: string | null },
+  fields: { groupName: string; isMonitored?: boolean; isAutoSummarize?: boolean; scheduleCron?: string; targetRecipient?: string | null; customPrompt?: string | null },
 ) {
   return db.groupConfig.upsert({
     where: { sessionId_groupJid: { sessionId, groupJid } },

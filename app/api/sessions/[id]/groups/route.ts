@@ -28,7 +28,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     groupJid: g.id,
     groupName: g.name || "Tanpa nama",
     participants: g.participants,
-    configured: configs.some((c) => c.groupJid === g.id),
+    configured: configs.some((c) => c.groupJid === g.id && c.isMonitored),
     config: configs.find((c) => c.groupJid === g.id) ?? null,
   }));
   const localOnly = configs.filter((c) => !remoteGroups.some((g) => g.id === c.groupJid));
