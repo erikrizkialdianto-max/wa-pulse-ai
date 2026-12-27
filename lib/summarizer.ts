@@ -20,6 +20,27 @@ import { sendViaSession } from "@/lib/whatsapp/send";
 
 type ReportSourceMessage = { timestamp: Date; senderName: string; senderNumber?: string; content: string };
 
+/** Prompt untuk grup umum (bukan jual-beli): ringkasan percakapan alami. */
+export const GENERAL_SUMMARY_PROMPT =
+  "Ringkas percakapan grup secara alami: poin utama per topik dan pengirim, keputusan yang disepakati, permintaan/tugas, dan hal penting lain. Jangan membuat tabel unit/harga. Bahasa Indonesia, ringkas dan langsung ke isi.";
+
+const SALES_NAME_RE = /(jual|beli|dagang|lapak|marketplace|motor|mobil|otomotif|kendaraan)/i;
+const SALES_CONTENT_RE =
+  /\b(motor|mobil|matic|beat|vario|mio|nmax|pcx|adv|supra|jupiter|satria|ninja|cbr|cb150|verza|crf|klx|trail|scoopy|plat|stnk|bpkb|nopol)\b|\bcc\b|rp\.?\s*\d|nego|dijual|harga (buka|net|pas)/i;
+
+/**
+ * Jenis grup menentukan bentuk rangkuman: grup jual-beli kendaraan
+ * memakai tabel terstruktur unit/harga; grup lain dirangkum sebagai
+ * teks percakapan biasa. Nama grup jual-beli selalu terstruktur;
+ * selain itu ditentukan dari isi (porsi pesan bersinyal jual-beli).
+ */
+export function isSalesGroup(groupName: string, contents: string[]): boolean {
+  if (SALES_NAME_RE.test(groupName)) return true;
+  if (contents.length < 5) return false;
+  const hits = contents.filter((c) => SALES_CONTENT_RE.test(c)).length;
+  return hits / contents.length >= 0.2;
+}
+
 /**
  * Petakan hasil ringkasan ke kelompok-kelompok kecil per penjual
  * (urutan kemunculan pertama dipertahankan) dan kaitkan tiap kelompok
@@ -57,7 +78,7 @@ export function rowsToMarkdown(rows: SummaryRow[], groupName: string, fallbackMe
       const lines = msgs.map((m) => `- ${timeLabel(m.timestamp)}: ${m.content.slice(0, 200)}`);
       return `*Kelompok ${i + 1} — ${labels.get(key)}* (${msgs.length} pesan)\n${lines.join("\n")}`;
     });
-    return `🛵 *Ringkasan ${groupName}*\n\nTidak ada unit/harga jual-beli terstruktur kali ini. Isi pesan per pengirim:\n\n${sections.join("\n\n") || "- (tidak ada pesan)"}`;
+    return `*Ringkasan ${groupName}*\n\nIsi pesan per pengirim:\n\n${sections.join("\n\n") || "- (tidak ada pesan)"}`;
   }
 
   // Kelompokkan baris per penjual, pertahankan urutan pertama muncul.
@@ -110,11 +131,15 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   if (!messages.length) throw new Error("Tidak ada pesan baru yang belum dirangkum pada grup ini.");
 
   const settings = await getSettings();
-  // Tahap 1 — ekstraksi data SELALU memakai prompt master, agar Hasil
-  // Rangkuman berisi data mentah terstruktur yang konsisten. Prompt khusus
-  // grup dipakai di tahap 2 (kesimpulan saat Review/kirim), bukan di sini.
-  const systemPrompt =
-    settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas.";
+  const mergedMessages = mergeConsecutiveMessages(messages);
+  // Bentuk rangkuman mengikuti jenis grupnya: grup jual-beli kendaraan
+  // memakai ekstraksi tabel terstruktur dengan prompt master; grup umum
+  // dirangkum sebagai teks percakapan (prompt khusus grup bila ada,
+  // selain itu instruksi rangkuman umum) — bukan template unit/harga.
+  const salesGroup = isSalesGroup(group.groupName, mergedMessages.map((m) => m.content));
+  const systemPrompt = salesGroup
+    ? settings.defaultSystemPrompt || "Kelompokkan pesan jual-beli menjadi tabel ringkas."
+    : group.customPrompt?.trim() || GENERAL_SUMMARY_PROMPT;
 
   // Provenans & idempotensi job AI (/aiapp A3): kunci dari sumber + prompt + model.
   const sourceHash = computeSourceHash(messages);
@@ -138,26 +163,32 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
     provenance: { model: modelName, provider: settings.aiProvider, promptHash, sourceHash },
   }).catch(() => null);
 
-  const mergedMessages = mergeConsecutiveMessages(messages);
-  let rows;
+  let rows: SummaryRow[] = [];
   let markdown: string;
   try {
-    rows = await summarizeStructured({
-      messages: mergedMessages,
-      systemPrompt,
-      groupName: group.groupName,
-    });
-
-    let md = rowsToMarkdown(rows, group.groupName, messages);
-    if (!rows.length) {
-      // Ekstraksi terstruktur kosong (mis. obrolan kasual tanpa unit/harga):
-      // pakai ringkasan teks bebas dari prompt master, bukan daftar mentah.
-      const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
-      if (freeText.trim()) {
-        md = `🛵 *Ringkasan ${group.groupName}*\n\n${freeText.trim()}`;
+    if (salesGroup) {
+      rows = await summarizeStructured({
+        messages: mergedMessages,
+        systemPrompt,
+        groupName: group.groupName,
+      });
+      let md = rowsToMarkdown(rows, group.groupName, messages);
+      if (!rows.length) {
+        // Ekstraksi terstruktur kosong: pakai ringkasan teks bebas,
+        // bukan daftar mentah.
+        const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
+        if (freeText.trim()) {
+          md = `🛵 *Ringkasan ${group.groupName}*\n\n${freeText.trim()}`;
+        }
       }
+      markdown = md;
+    } else {
+      // Grup umum: rangkuman teks percakapan, tanpa baris unit/harga.
+      const freeText = await summarizeFreeText({ messages: mergedMessages, systemPrompt, groupName: group.groupName }).catch(() => "");
+      markdown = freeText.trim()
+        ? `*Ringkasan ${group.groupName}*\n\n${freeText.trim()}`
+        : rowsToMarkdown([], group.groupName, messages);
     }
-    markdown = md;
   } catch (e) {
     if (job) await failAiJob(job.id, toAiErrorCode(e));
     throw e;

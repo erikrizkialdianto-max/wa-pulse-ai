@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cronMatches } from "@/lib/cron";
-import { resolveReportDestination, rowsToMarkdown } from "@/lib/summarizer";
+import { isSalesGroup, resolveReportDestination, rowsToMarkdown } from "@/lib/summarizer";
 import { kpiSyncPayloadSchema } from "@/lib/kpi-sync-schema";
 import { validateServerEnv } from "@/lib/env";
 import { checkRateLimit, clearAttempts, recordAttempt } from "@/lib/rate-limit";
@@ -22,6 +22,38 @@ describe("cronMatches (jadwal WIB)", () => {
 
   it("\"manual\" tidak pernah cocok", () => {
     expect(cronMatches("manual", at17Wib)).toBe(false);
+  });
+});
+
+describe("isSalesGroup (bentuk rangkuman per grup)", () => {
+  it("nama grup jual-beli selalu terstruktur", () => {
+    expect(isSalesGroup("Jualbeli Motor/mbil Malng", ["halo"])).toBe(true);
+    expect(isSalesGroup("LAPAK MOTOR BEKAS", [])).toBe(true);
+  });
+
+  it("grup umum dengan obrolan biasa bukan grup jual-beli", () => {
+    expect(
+      isSalesGroup("Kendedes Family", [
+        "besok kumpul jam berapa?",
+        "siap, bawa camilan ya",
+        "aku telat sedikit",
+        "foto kemarin bagus",
+        "sampai jumpa",
+      ]),
+    ).toBe(false);
+    expect(isSalesGroup("Test", ["halo", "apa kabar"])).toBe(false);
+  });
+
+  it("nama umum tetapi isi didominasi jualan kendaraan -> terstruktur", () => {
+    expect(
+      isSalesGroup("Info Malang", [
+        "Beat 2019 plat N dijual 9jt nego",
+        "Mio M3 2015 Rp8,5jt lengkap",
+        "Vario 125 cc 150 harga buka 12jt",
+        "STNK BPKB ada semua",
+        "barter Scoopy boleh",
+      ]),
+    ).toBe(true);
   });
 });
 
