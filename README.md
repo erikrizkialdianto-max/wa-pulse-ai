@@ -18,6 +18,82 @@ atau ke nomor bot sendiri.
 > pernah dicoba lalu dicabut; panduan historisnya ada di
 > `docs/deploy-vercel-supabase.md`.
 
+## Diagram Pipeline
+
+```mermaid
+flowchart LR
+    WA["WhatsApp<br/>(grup nomor bot)"] -->|"Baileys internal<br/>1 soket / nomor"| INGEST["Ingestion<br/>live + history-sync<br/>(terbaru dulu, jeda event-loop)"]
+    INGEST --> MEDIA["Media asli<br/>unduh + simpan<br/>(R2 / lokal)"]
+    MEDIA --> VISION["Vision AI<br/>Gemini → OpenRouter fallback"]
+    INGEST --> PG[("PostgreSQL<br/>MessageLog, GroupConfig,<br/>Session per nomor, WaContact")]
+    VISION --> PG
+    PG --> DASH["Dashboard Next.js<br/>Overview · Live Logs · Sessions<br/>AI Summarizer · Chatbot"]
+    REDIS[("Redis (opsional)<br/>cache hari ini")] -.->|fallback DB bila mati/kosong| DASH
+    PG --> SUM["Summarizer 2 tahap<br/>ekstraksi terstruktur / teks bebas<br/>per jenis grup · job AI + provenans"]
+    SUM -->|"Review Hasil → Kirim ke WA"| WA
+    SUM --> SCHED["Scheduler<br/>rangkuman terjadwal"]
+    SCHED --> SUM
+    CAKRA["CakraHR (Laravel)<br/>absensi, cuti, KPI"] -->|"POST /api/kpi-sync<br/>(Bearer token)"| PG
+    DASH -->|QR login = satu-satunya akses dashboard| WA
+```
+
+Alur ringkasnya: QR login mengikat satu soket Baileys ke satu nomor dan satu
+Session database; pesan grup dari nomor itulah yang disimpan, ditranskrip
+medianya, dirangkum AI per jenis grup (jualan → tabel unit/harga; umum →
+teks percakapan), dan KPI dari CakraHR masuk ke database yang sama.
+
+## Screenshot
+
+Dashboard utama — aktivitas hari ini, kartu rangkuman per grup, dan KPI sesi:
+
+![Overview dashboard](docs/screenshots/overview.png)
+
+Live Logs — pesan grup hari ini (00.00–24.00 WIB) dengan transkrip AI atas media:
+
+![Live Logs](docs/screenshots/live-logs.png)
+
+AI Summarizer — pemilih grup A–Z dengan pencarian, tabel monitoring (hanya grup
+aktif dipantau), dan hasil rangkuman dengan tombol Summarize Now:
+
+![AI Summarizer](docs/screenshots/summarizer.png)
+
+Sessions — satu sesi per nomor bot, hanya sesi nomor aktif yang WORKING:
+
+![Sessions](docs/screenshots/sessions.png)
+
+> Screenshot diambil dari instalasi lokal aktif (Edge headless + cookie sesi);
+> nama grup dan nomor pengirim adalah data asli contoh pemakaian.
+
+## Hasil Evaluasi
+
+Status terverifikasi terakhir pada instalasi lokal (Node 24, Next.js 16.5.3,
+Baileys 7.3.1, PostgreSQL 16 portabel):
+
+| Aspek | Hasil |
+|---|---|
+| Test suite | **60 lulus** (8 berkas) — unit + integrasi PostgreSQL; `tsc --noEmit` bersih, `next build` sukses |
+| Pairing multi-nomor | Berhasil berganti nomor: sesi baru dibuat otomatis per nomor, settingan grup tersalin dari sesi pertama, sesi lama STOPPED dan tidak tercampur di tampilan |
+| Ingestion | Pesan live tersimpan ≤1 detik dari waktu pesan; media hari ini dari history-sync ikut diunduh + dianalisis, media hari lampau dilewati |
+| Dashboard hari ini | Respons hangat ±100 ms (agregat SQL + digest ter-cache); statistik & pesan penting terbatas hari berjalan per sesi aktif, Redis opsional mempercepat pembacaan berulang |
+| Rangkum AI manual | Endpoint async menjawab `202` ±100 ms, proses berjalan di latar dengan polling UI dan penghitung waktu; batch 250 pesan per jalan |
+| Rangkum sesuai grup | Grup jual-beli → tabel unit/harga per penjual; grup umum → teks percakapan (terbukti pada grup uji: 0 baris unit, ringkasan topik/media) |
+| Keamanan akses | Cookie `wa_token` hanya diterbitkan ke browser pemulai sesi QR (pra-cookie sekali pakai); API tanpa cookie ditolak 401 |
+| Ketahanan nyala | Autostart login + watchdog 10 menit (teruji: WaPulse/CakraHR menyala ulang sendiri setelah dimatikan) |
+
+Keterbatasan yang diketahui:
+
+- Kuota Gemini free-tier (429) membuat jalur vision/rangkum jatuh ke
+  OpenRouter gratis yang lebih lambat; rantai terburuk tetap dibatasi
+  timeout 120 detik per panggilan model.
+- WhatsApp membatasi laju pengambilan daftar grup (`rate-overlimit`) —
+  fetch massal di-throttle 60 detik dan hanya grup yang membutuhkan yang
+  dipanen metadatanya.
+- Pesan yang tiba saat PostgreSQL mati hilang permanen (soket tetap
+  terhubung sehingga WhatsApp tidak mengirim ulang); watchdog meminimalkan
+  jendela ini, dan log kini mencatat `tersimpan=false` dengan jujur.
+- Tunnel Cloudflare yang dipakai adalah quick tunnel sementara (URL
+  berubah tiap mulai ulang) — bukan untuk produksi.
+
 ## Menjalankan lokal
 
 Prasyarat: PostgreSQL lokal/WSL, Redis (WSL, untuk CakraHR), Node.js 24+.
