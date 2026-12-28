@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Bell, ChevronRight, LogOut, Menu, Moon, PanelLeft, Sun, User } from "lucide-react";
+import { Bell, ChevronRight, Loader2, LogOut, Menu, Moon, PanelLeft, Sun, User } from "lucide-react";
 import { apiFetch, type SessionPublic } from "@/types/whatsapp";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -129,8 +129,13 @@ export function Topbar({
     try { localStorage.setItem("wa-theme", next ? "dark" : "light"); } catch { /* abaikan */ }
   };
 
+  const [loggingOut, setLoggingOut] = useState(false);
   const logout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    if (loggingOut) return;
+    setLoggingOut(true);
+    // Endpoint kini menjawab segera; unlink + pembersihan kredensial
+    // berjalan di server latar belakang.
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => null);
     router.push("/login");
     router.refresh();
   };
@@ -205,8 +210,9 @@ export function Topbar({
           </button>
           {profileOpen && (
             <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border bg-popover p-2 shadow-lg">
-              <button onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent">
-                <LogOut className="size-4" /> Keluar
+              <button onClick={logout} disabled={loggingOut} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent disabled:opacity-60">
+                {loggingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
+                {loggingOut ? "Keluar…" : "Keluar"}
               </button>
             </div>
           )}

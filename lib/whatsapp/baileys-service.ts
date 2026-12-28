@@ -985,10 +985,13 @@ export async function logoutBaileys() {
   const sock = s.sock;
   s.sock = null;
   // Satu urutan berurutan yang ditunggu ensureBaileysStarted: unlink di
-  // WhatsApp dulu, BARU buang kredensial lama dari disk.
+  // WhatsApp dulu, BARU buang kredensial lama dari disk. Berjalan di
+  // LATAR: endpoint logout langsung menjawab (tombol terasa instan);
+  // ensureBaileysStarted tetap menunggu promise ini sebelum memakai
+  // authDir, jadi ordering tidak berubah.
   s.authClearPromise = (async () => {
     try {
-      // Timeout 5 dtk agar endpoint logout tidak menggantung bila WA tidak merespons.
+      // Timeout 5 dtk agar unlink tidak menggantung bila WA tidak merespons.
       await Promise.race([
         sock?.logout?.() ?? Promise.resolve(),
         new Promise((resolve) => setTimeout(resolve, 5000)),
@@ -996,17 +999,17 @@ export async function logoutBaileys() {
     } catch { /* abaikan */ }
     await clearAuthDir(baileysAuthDir()).catch(() => null);
   })();
-  try {
-    await s.authClearPromise;
-  } finally {
-    s.authClearPromise = null;
-    s.starting = false;
-  }
-  // Restart pairing tidak kena backoff percobaan lama: QR baru langsung
-  // tersedia untuk nomor mana pun yang akan dipindai berikutnya.
-  s.lastStartAt = 0;
-  s.failCount = 0;
-  void ensureBaileysStarted();
+  void s.authClearPromise
+    .catch(() => null)
+    .finally(() => {
+      s.authClearPromise = null;
+      s.starting = false;
+      // Restart pairing tidak kena backoff percobaan lama: QR baru
+      // tersedia untuk nomor mana pun yang akan dipindai berikutnya.
+      s.lastStartAt = 0;
+      s.failCount = 0;
+      void ensureBaileysStarted();
+    });
 }
 
 /**
