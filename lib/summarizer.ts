@@ -127,7 +127,9 @@ export async function summarizeGroup(groupConfigId: string, opts?: { send?: bool
   const group = await findGroupWithSession(groupConfigId);
   if (!group) throw new Error("Grup tidak ditemukan.");
 
-  const messages = await listUnsummarized(group.sessionId, group.groupJid, 500);
+  // Batch 250 per jalan: transkrip raksasa (500 pesan) membuat satu
+  // panggilan AI sangat lambat; sisa pesan diproses jalan berikutnya.
+  const messages = await listUnsummarized(group.sessionId, group.groupJid, 250);
   if (!messages.length) throw new Error("Tidak ada pesan baru yang belum dirangkum pada grup ini.");
 
   const settings = await getSettings();

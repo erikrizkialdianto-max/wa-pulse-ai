@@ -218,8 +218,18 @@ export function AiSummarizerView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickerSessionId]);
 
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [runElapsed, setRunElapsed] = useState(0);
+  useEffect(() => {
+    if (!runningId || !runStartedAt) return;
+    const t = setInterval(() => setRunElapsed(Math.floor((Date.now() - runStartedAt) / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [runningId, runStartedAt]);
+
   const runNow = async (group: GroupConfig, send = false) => {
     setRunningId(group.id);
+    setRunStartedAt(Date.now());
+    setRunElapsed(0);
     try {
       // Prompt yang sedang ditulis di kolom untuk grup ini disimpan dulu,
       // agar AI merangkum spesifik sesuai tulisan tersebut — bukan prompt
@@ -227,13 +237,35 @@ export function AiSummarizerView() {
       if (selectedGroup?.id === group.id && (promptDraft.trim() || null) !== (group.customPrompt || null)) {
         await patchGroup(group.id, { customPrompt: promptDraft.trim() || null }, { ...group, customPrompt: promptDraft.trim() || null });
       }
-      const data = await apiFetch<{ report: SummaryReport; sentToWa: boolean; destination?: string; error?: string }>("/api/summarizer/trigger", {
+      const startedAt = Date.now();
+      const data = await apiFetch<{ report?: SummaryReport; sentToWa?: boolean; destination?: string; accepted?: boolean; error?: string }>("/api/summarizer/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groupConfigId: group.id, send }),
+        body: JSON.stringify({ groupConfigId: group.id, send, async: !send }),
       });
+      if (data.accepted) {
+        // Berjalan di latar: polling laporan baru sampai muncul (maks ±4 menit).
+        toast.info("Rangkuman berjalan di latar — tombol menunjukkan waktu berlalu.");
+        for (let attempt = 0; attempt < 48; attempt++) {
+          await new Promise((r) => setTimeout(r, 5000));
+          const fresh = await apiFetch<{ reports: SummaryReport[] }>("/api/reports").catch(() => null);
+          const found = fresh?.reports?.find(
+            (r) => r.groupId === group.id && new Date(r.createdAt).getTime() >= startedAt - 5000,
+          );
+          if (found) {
+            toast.success("Rangkuman tersimpan sebagai analisa — periksa dulu, lalu klik Kirim ke WA");
+            setSelectedReportId(found.id);
+            setSelectedGroupId(group.id);
+            await load();
+            return;
+          }
+        }
+        toast.warning("Masih berjalan di latar — periksa Hasil Rangkuman beberapa saat lagi.");
+        await load();
+        return;
+      }
       toast.success(data.sentToWa ? `Rangkuman terkirim ke ${data.destination || "WA"}` : "Rangkuman tersimpan sebagai analisa — periksa dulu, lalu klik Kirim ke WA");
-      setSelectedReportId(data.report.id);
+      if (data.report) setSelectedReportId(data.report.id);
       setSelectedGroupId(group.id);
       await load();
     } catch (e) {
@@ -246,6 +278,7 @@ export function AiSummarizerView() {
       }
     } finally {
       setRunningId(null);
+      setRunStartedAt(null);
     }
   };
 
@@ -526,7 +559,7 @@ export function AiSummarizerView() {
                     <td className="px-4 py-3 text-right">
                       <Button size="sm" onClick={() => runNow(g)} disabled={runningId === g.id}>
                         {runningId === g.id ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                        Summarize Now
+                        {runningId === g.id ? `Merangkum… ${runElapsed}s` : "Summarize Now"}
                       </Button>
                     </td>
                   </tr>
