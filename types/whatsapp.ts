@@ -66,6 +66,16 @@ export interface SummaryRow {
   media: string;
 }
 
+export interface TabulasiRow {
+  id: string;
+  timestamp: string;
+  senderName: string;
+  senderNumber: string;
+  messageType: string;
+  content: string;
+  aiVisionNote: string | null;
+}
+
 export interface SummaryReport {
   id: string;
   groupId: string;
@@ -79,6 +89,7 @@ export interface SummaryReport {
   messageCount: number;
   estimatedTokens: number;
   conclusion: string | null;
+  tabulasi?: TabulasiRow[];
   createdAt: string;
   group?: { groupName: string; groupJid: string };
 }
