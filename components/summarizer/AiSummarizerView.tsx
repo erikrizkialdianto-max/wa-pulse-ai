@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Download, Eye, LayoutGrid, Loader2, Search, Send, Sparkles } from "lucide-react";
+import { Copy, Download, Eye, FileText, LayoutGrid, Loader2, Search, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow, type TabulasiRow } from "@/types/whatsapp";
 import { toPlainPhoneInput } from "@/lib/phone";
@@ -40,6 +40,24 @@ interface RemoteGroup {
   config?: GroupConfig | null;
 }
 
+/** Export PDF tabulasi laporan terpilih (per pengirim, siap bagikan). */
+async function exportTabulasiPdfClick(report: SummaryReport): Promise<void> {
+  const { exportTabulasiPdf } = await import("@/lib/tabulasi-pdf");
+  const blob = await exportTabulasiPdf({
+    groupName: report.group?.groupName ?? "Grup",
+    periodStart: report.periodStart,
+    periodEnd: report.periodEnd,
+    messageCount: report.messageCount,
+    rows: report.tabulasi ?? [],
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `tabulasi-${report.periodStart.slice(0, 10)}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /** Tabulasi: pesan sumber dikelompokkan per pengirim (urutan pertama muncul). */
 function tabulasiBySender(rows: TabulasiRow[]): Array<{ label: string; rows: TabulasiRow[] }> {
   const map = new Map<string, { label: string; rows: TabulasiRow[] }>();
@@ -67,6 +85,7 @@ export function AiSummarizerView() {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const [showTabulasi, setShowTabulasi] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [recipientDraft, setRecipientDraft] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
@@ -409,6 +428,19 @@ export function AiSummarizerView() {
     setShowTabulasi((v) => !v);
   };
 
+  const exportPdf = async () => {
+    if (!selectedReport?.tabulasi?.length) return;
+    setExportingPdf(true);
+    try {
+      await exportTabulasiPdfClick(selectedReport);
+      toast.success("PDF tabulasi diunduh");
+    } catch {
+      toast.error("Gagal membuat PDF");
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const copyMarkdown = async () => {
     if (!selectedReport) return;
     try {
@@ -648,9 +680,14 @@ export function AiSummarizerView() {
             )}
             {selectedReport && showTabulasi && (
               <div className="px-6 pt-5">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Tabulasi pesan sumber — per pengirim (baris = pengirim, kolom = ringkasan isi)
-                </p>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Tabulasi pesan sumber — per pengirim (baris = pengirim, kolom = ringkasan isi)
+                  </p>
+                  <Button size="sm" variant="outline" onClick={exportPdf} disabled={exportingPdf}>
+                    {exportingPdf ? <Loader2 className="animate-spin" /> : <FileText />} Export PDF
+                  </Button>
+                </div>
                 <div className="overflow-x-auto rounded-lg border">
                   <table className="w-full min-w-[680px] text-sm">
                     <thead>
