@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Download, Eye, Loader2, Search, Send, Sparkles } from "lucide-react";
+import { Copy, Download, Eye, LayoutGrid, Loader2, Search, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow } from "@/types/whatsapp";
+import { apiFetch, type GroupConfig, type SessionPublic, type SummaryReport, type SummaryRow, type TabulasiRow } from "@/types/whatsapp";
 import { toPlainPhoneInput } from "@/lib/phone";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -40,6 +40,19 @@ interface RemoteGroup {
   config?: GroupConfig | null;
 }
 
+/** Tabulasi: pesan sumber dikelompokkan per pengirim (urutan pertama muncul). */
+function tabulasiBySender(rows: TabulasiRow[]): Array<{ label: string; rows: TabulasiRow[] }> {
+  const map = new Map<string, { label: string; rows: TabulasiRow[] }>();
+  for (const r of rows) {
+    const label = r.senderName?.trim() || r.senderNumber || "Anggota grup";
+    const key = label.toLowerCase();
+    const cur = map.get(key) ?? { label, rows: [] };
+    cur.rows.push(r);
+    map.set(key, cur);
+  }
+  return [...map.values()];
+}
+
 function rowsToCsv(rows: SummaryRow[]): string {
   const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
   const head = ["Waktu", "Penjual/Pengirim", "Keterangan Unit/Item", "Tahun/Spesifikasi", "Harga", "Status Media"];
@@ -53,6 +66,7 @@ export function AiSummarizerView() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
+  const [showTabulasi, setShowTabulasi] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [recipientDraft, setRecipientDraft] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
@@ -387,6 +401,14 @@ export function AiSummarizerView() {
     toast.success("CSV diunduh");
   };
 
+  const toggleTabulasi = () => {
+    if (!selectedReport?.tabulasi?.length) {
+      toast.error("Tidak ada pesan sumber yang bisa ditabulasi untuk laporan ini");
+      return;
+    }
+    setShowTabulasi((v) => !v);
+  };
+
   const copyMarkdown = async () => {
     if (!selectedReport) return;
     try {
@@ -576,6 +598,7 @@ export function AiSummarizerView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle>Hasil Rangkuman AI</CardTitle>
               <div className="flex gap-2">
+                <Button size="sm" variant={showTabulasi ? "default" : "outline"} onClick={toggleTabulasi} disabled={!selectedReport}><LayoutGrid /> Tabulasi</Button>
                 <Button size="sm" variant="outline" onClick={exportCsv} disabled={!selectedReport}><Download /> Export CSV</Button>
                 <Button size="sm" variant="outline" onClick={copyMarkdown} disabled={!selectedReport}><Copy /> Copy Markdown</Button>
                 {selectedReport && !selectedReport.sentToWa && (
@@ -621,6 +644,53 @@ export function AiSummarizerView() {
               <div className="px-6 pt-5">
                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Kesimpulan (prompt Anda)</p>
                 <pre className="whitespace-pre-wrap rounded-lg border border-primary/30 bg-primary/5 p-4 font-mono text-xs leading-relaxed">{selectedReport.conclusion}</pre>
+              </div>
+            )}
+            {selectedReport && showTabulasi && (
+              <div className="px-6 pt-5">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Tabulasi pesan sumber — per pengirim (baris = pengirim, kolom = ringkasan isi)
+                </p>
+                <div className="overflow-x-auto rounded-lg border">
+                  <table className="w-full min-w-[680px] text-sm">
+                    <thead>
+                      <tr className="border-b bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                        <th className="px-4 py-3 font-semibold">Pengirim</th>
+                        <th className="px-4 py-3 font-semibold">Jumlah Pesan</th>
+                        <th className="px-4 py-3 font-semibold">Rentang Waktu</th>
+                        <th className="px-4 py-3 font-semibold">Isi / Ringkasan Singkat</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tabulasiBySender(selectedReport.tabulasi ?? []).map((g) => {
+                        const first = g.rows[0];
+                        const last = g.rows[g.rows.length - 1];
+                        const withNote = g.rows.find((r) => r.aiVisionNote?.trim());
+                        const fmt = (iso: string) =>
+                          new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+                        return (
+                          <tr key={g.label} className="border-b last:border-0 hover:bg-accent/50 align-top">
+                            <td className="px-4 py-2.5">
+                              <span className="font-medium">{g.label}</span>
+                              {first?.senderNumber && (
+                                <span className="block font-mono text-[11px] tabular-nums text-muted-foreground">{first.senderNumber}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono tabular-nums">{g.rows.length}</td>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-mono tabular-nums text-muted-foreground">
+                              {fmt(first?.timestamp ?? "")} – {fmt(last?.timestamp ?? "")}
+                            </td>
+                            <td className="px-4 py-2.5 text-muted-foreground">
+                              {withNote?.aiVisionNote
+                                ? withNote.aiVisionNote.slice(0, 160)
+                                : g.rows.map((r) => r.content?.trim()).filter(Boolean).slice(0, 3).join(" · ").slice(0, 220) || "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
             {!selectedReport ? (

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { AI_SCHEMA_VERSION, computePromptHash } from "@/lib/ai-meta";
 import { buildSenderNameMap, resolveSenderDisplay } from "@/lib/repositories/contacts";
 import { listReports, markStaleReports } from "@/lib/repositories/reports";
@@ -31,11 +32,29 @@ export async function GET(req: Request) {
     },
     50,
   );
+  // Tabulasi: pesan sumber tiap laporan (maks. 250 id) untuk tabel per
+  // pengirim di UI. Diambil dari kolom sourceMessageIds yang tersimpan.
+  const wanted = new Set(reports.flatMap((r) => (r.sourceMessageIds ?? []).slice(0, 250)));
+  const sourceMessages = wanted.size
+    ? await db.messageLog
+        .findMany({
+          where: { id: { in: [...wanted] } },
+          select: {
+            id: true, timestamp: true, senderName: true, senderNumber: true,
+            messageType: true, content: true, aiVisionNote: true,
+          },
+          orderBy: { timestamp: "asc" },
+        })
+        .catch(() => [])
+    : [];
+  const byId = new Map(sourceMessages.map((m) => [m.id, m]));
+
   // Resolusi nama pengirim untuk baris laporan lama: penjual numerik
   // digantikan nama dari cache lokal bila tersedia (penjualDisplay).
   const nameMap = await buildSenderNameMap().catch(() => new Map<string, string>());
   const resolvedReports = reports.map((r) => ({
     ...r,
+    tabulasi: (r.sourceMessageIds ?? []).slice(0, 250).map((id) => byId.get(id)).filter(Boolean),
     structuredData: Array.isArray(r.structuredData)
       ? (r.structuredData as Array<Record<string, unknown>>).map((row) => ({
           ...row,
