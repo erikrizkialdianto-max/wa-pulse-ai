@@ -680,17 +680,47 @@ async function handleIncoming(sock: any) {
         // Pesan personal = prospek CakraInbox. Teruskan di latar (tidak
         // memblokir ingestion grup); jembatan mati bila env kosong.
         const unwrapped = unwrapMessageContent(msg.message);
-        const text = (unwrapped.conversation || unwrapped.extendedTextMessage?.text || "").trim();
-        if (text) {
-          void forwardToInbox({
-            event: "message",
-            externalId: String(msg.key.id),
-            phone: jid.split("@")[0].split(":")[0],
-            senderName: msg.pushName || "",
-            text,
-            timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
-            fromMe: Boolean(msg.key.fromMe),
-          });
+        const detected = detectMedia(msg.message);
+        const captionText = (unwrapped.conversation || unwrapped.extendedTextMessage?.text || detected.caption || "").trim();
+        const KIND: Record<string, { mediaType: "image" | "document" | "audio"; label: string }> = {
+          IMAGE: { mediaType: "image", label: "[Gambar]" },
+          AUDIO: { mediaType: "audio", label: "[Voice note]" },
+          DOCUMENT: { mediaType: "document", label: "[Dokumen]" },
+          VIDEO: { mediaType: "document", label: "[Video]" },
+        };
+        const kindInfo = KIND[detected.type];
+        if (captionText || kindInfo) {
+          void (async () => {
+            let media: { mediaType: "image" | "document" | "audio"; fileName: string; base64: string } | undefined;
+            if (kindInfo && downloadMediaMessage) {
+              try {
+                const silentLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {}, child: () => silentLogger };
+                const buffer: Buffer = await downloadMediaMessage(msg, "buffer", {}, silentLogger);
+                // Payload jembatan dibatasi 8 MB; yang lebih besar hanya
+                // diteruskan sebagai label teks (berkas asli tetap di WA).
+                if (buffer && buffer.length > 0 && buffer.length <= 8 * 1024 * 1024) {
+                  const ext = (detected.mimeType?.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+                  media = {
+                    mediaType: kindInfo.mediaType,
+                    fileName: `${msg.key.id}.${ext}`,
+                    base64: buffer.toString("base64"),
+                  };
+                }
+              } catch {
+                media = undefined;
+              }
+            }
+            await forwardToInbox({
+              event: "message",
+              externalId: String(msg.key.id),
+              phone: jid.split("@")[0].split(":")[0],
+              senderName: msg.pushName || "",
+              text: captionText || kindInfo?.label || "",
+              timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+              fromMe: Boolean(msg.key.fromMe),
+              ...(media ? { media } : {}),
+            });
+          })();
         }
       }
     }

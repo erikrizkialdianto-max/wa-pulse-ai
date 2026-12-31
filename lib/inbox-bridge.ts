@@ -13,6 +13,12 @@ export interface InboxBridgeEvent {
   text: string;
   timestamp: string;
   fromMe: boolean;
+  /** Media lampiran sebagai base64 (dibatasi pengirim, divalidasi penerima). */
+  media?: {
+    mediaType: "image" | "document" | "audio";
+    fileName: string;
+    base64: string;
+  };
 }
 
 export function inboxBridgeConfig(): { url: string; secret: string } {
