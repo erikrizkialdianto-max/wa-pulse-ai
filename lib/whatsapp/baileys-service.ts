@@ -11,6 +11,7 @@ import { detectMedia, unwrapMessageContent } from "@/lib/media-detect";
 import { getSettings } from "@/lib/settings";
 import { storeMedia } from "@/lib/storage";
 import { bumpTodayVersion } from "@/lib/redis";
+import { forwardToInbox } from "@/lib/inbox-bridge";
 import { todayWib } from "@/lib/today";
 
 let downloadMediaMessage: any = null;
@@ -675,6 +676,22 @@ async function handleIncoming(sock: any) {
       const saved = await storeMessage(msg, sock).catch(() => false);
       if (jid?.endsWith("@g.us")) {
         console.log(`[baileys-internal] pesan grup ${jid} (type=${type ?? "?"}) tersimpan=${saved}`);
+      } else if (jid?.endsWith("@s.whatsapp.net") && msg?.key?.id) {
+        // Pesan personal = prospek CakraInbox. Teruskan di latar (tidak
+        // memblokir ingestion grup); jembatan mati bila env kosong.
+        const unwrapped = unwrapMessageContent(msg.message);
+        const text = (unwrapped.conversation || unwrapped.extendedTextMessage?.text || "").trim();
+        if (text) {
+          void forwardToInbox({
+            event: "message",
+            externalId: String(msg.key.id),
+            phone: jid.split("@")[0].split(":")[0],
+            senderName: msg.pushName || "",
+            text,
+            timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+            fromMe: Boolean(msg.key.fromMe),
+          });
+        }
       }
     }
   });
